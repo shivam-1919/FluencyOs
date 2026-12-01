@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: fluencyos-api
+    runtime: docker
+    plan: free
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: APP_DEBUG
+        value: "false"
+      - key: AI_PROVIDER
+        value: gemini
+      - key: STT_PROVIDER
+        value: browser
+      - key: TTS_PROVIDER
+        value: browser
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
