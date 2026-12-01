@@ -1,0 +1,10 @@
+{
+  "name": "FluencyOS",
+  "short_name": "FluencyOS",
+  "description": "Personalized AI English communication and technical interview coach.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090D18",
+  "theme_color": "#090D18",
+  "orientation": "portrait-primary"
+}

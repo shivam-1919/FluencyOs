@@ -1,0 +1,43 @@
+from app.models.learning import (
+    AssessmentResult,
+    ConversationSession,
+    ConversationTurn,
+    GeneratedQuiz,
+    InterviewAnswer,
+    InterviewSession,
+    MistakeLog,
+    QuizAttempt,
+    ReadingSession,
+    SkillScoreRecord,
+    SpeakingSession,
+    VideoPracticeLog,
+    VocalExerciseLog,
+)
+from app.models.user import (
+    DailyTaskItem,
+    InterviewTarget,
+    LearnerProfile,
+    StudyLog,
+    User,
+)
+
+__all__ = [
+    "User",
+    "LearnerProfile",
+    "DailyTaskItem",
+    "InterviewTarget",
+    "StudyLog",
+    "SkillScoreRecord",
+    "AssessmentResult",
+    "ReadingSession",
+    "MistakeLog",
+    "QuizAttempt",
+    "GeneratedQuiz",
+    "SpeakingSession",
+    "ConversationSession",
+    "ConversationTurn",
+    "InterviewSession",
+    "InterviewAnswer",
+    "VideoPracticeLog",
+    "VocalExerciseLog",
+]
