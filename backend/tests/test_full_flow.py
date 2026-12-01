@@ -287,6 +287,16 @@ class FluencyOSEndToEndTests(unittest.TestCase):
         )
         self.assertEqual(empty_audio.status_code, 400)
 
+        from app.db.session import normalize_database_url
+        self.assertEqual(
+            normalize_database_url("postgresql://postgres:pw@db.abc.supabase.co:5432/postgres"),
+            "postgresql+psycopg://postgres:pw@db.abc.supabase.co:5432/postgres?sslmode=require",
+        )
+        self.assertEqual(
+            normalize_database_url("sqlite:///./fluencyos.db"),
+            "sqlite:///./fluencyos.db",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
