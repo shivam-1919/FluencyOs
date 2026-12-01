@@ -297,6 +297,13 @@ class FluencyOSEndToEndTests(unittest.TestCase):
             "sqlite:///./fluencyos.db",
         )
 
+        # 15. Verify live interview WebSocket endpoint rejects invalid token cleanly
+        with self.client.websocket_connect(
+            "/api/v1/interview/live-ws?session_id=nonexistent&token=badtoken"
+        ) as ws:
+            msg = ws.receive_json()
+            self.assertEqual(msg["type"], "error")
+
 
 if __name__ == "__main__":
     unittest.main()

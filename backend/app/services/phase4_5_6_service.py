@@ -845,6 +845,99 @@ class Phase456Service:
             challenge_reason=challenge_reason,
         )
 
+    async def finalize_live_turns(
+        self,
+        db: Session,
+        user: User,
+        session_id: str,
+        turns: List[Dict[str, Any]],
+    ) -> InterviewSessionDetail:
+        """Evaluate and save all captured Q&A turns from a real-time Gemini Live video call."""
+        session = db.scalar(
+            select(InterviewSession).where(
+                InterviewSession.id == session_id,
+                InterviewSession.user_id == user.id,
+            )
+        )
+        if session is None:
+            raise KeyError("Interview session not found.")
+
+        pref_provider = user.profile.ai_provider_preference if user.profile else None
+        for idx, turn in enumerate(turns, start=1):
+            q_text = str(turn.get("question") or f"Interview Question {idx}").strip()
+            a_text = str(turn.get("answer") or "").strip()
+            if not a_text:
+                continue
+            dur = float(turn.get("duration_seconds") or 15.0)
+            speech_eval = await analyze_speaking_response(
+                prompt_text=q_text,
+                transcript=a_text,
+                duration_seconds=dur,
+                preferred_provider=pref_provider,
+                technical_context=f"Live {session.interview_type} interview ({', '.join(session.focus_topics)})",
+            )
+            wc = speech_eval["word_count"]
+            has_reasoning = any(
+                kw in a_text.lower()
+                for kw in ["because", "trade-off", "complexity", "latency", "memory", "result", "o(", "accuracy"]
+            )
+            metrics_json = {
+                "measured": {
+                    "word_count": wc,
+                    "duration_seconds": speech_eval["duration_seconds"],
+                    "wpm": speech_eval["wpm"],
+                    "filler_count": speech_eval["filler_count"],
+                    "hesitation_events": speech_eval["hesitation_events"],
+                    "pause_duration_seconds": speech_eval["pause_duration_seconds"],
+                },
+                "estimates": {
+                    "relevance": min(94, max(45, (72 if wc >= 25 else 52) + (14 if has_reasoning else 0))),
+                    "technical_correctness": min(94, max(45, (68 if wc >= 20 else 48) + (16 if has_reasoning else 0))),
+                    "conciseness": 85 if 35 <= wc <= 150 else (64 if wc < 35 else 72),
+                    "grammar": max(45, 92 - len(speech_eval["grammar_feedback"]) * 9),
+                    "vocabulary": min(94, max(48, int(round(speech_eval["vocabulary_diversity"] * 120)))),
+                    "delivery": speech_eval["fluency_score"],
+                },
+            }
+            stronger_alt = (
+                speech_eval["stronger_alternatives"][0]
+                if speech_eval["stronger_alternatives"]
+                else "Lead with your architectural decision, quantify one constraint, and summarize the outcome."
+            )
+            ans = InterviewAnswer(
+                session_id=session.id,
+                question_index=idx,
+                question_text=q_text,
+                is_follow_up=(idx > 1),
+                transcript=a_text,
+                duration_seconds=speech_eval["duration_seconds"],
+                word_count=wc,
+                wpm=speech_eval["wpm"],
+                hesitation_events=speech_eval["hesitation_events"],
+                pause_duration_seconds=speech_eval["pause_duration_seconds"],
+                filler_words=speech_eval["filler_breakdown"],
+                metrics_json=metrics_json,
+                corrected_answer=speech_eval["corrected_answer"],
+                stronger_alternative=stronger_alt,
+                mistakes=speech_eval["grammar_feedback"],
+                improvements=speech_eval["coaching_tips"],
+            )
+            db.add(ans)
+            for issue in speech_eval["grammar_feedback"][:2]:
+                record_mistake(
+                    db=db,
+                    user_id=user.id,
+                    source_module="interview",
+                    category="grammar",
+                    prompt_context=q_text[:140],
+                    original_text=issue["original"],
+                    corrected_text=issue["correction"],
+                    explanation=issue.get("explanation", ""),
+                )
+
+        db.commit()
+        return self.finish_interview(db=db, user=user, session_id=session_id)
+
     def finish_interview(
         self, db: Session, user: User, session_id: str
     ) -> InterviewSessionDetail:

@@ -5,21 +5,27 @@ import {
   Briefcase,
   Camera,
   CameraOff,
-  CheckCircle2,
+  Maximize2,
+  MessageSquareText,
+  Mic,
+  MicOff,
+  Minimize2,
+  PhoneOff,
   Play,
+  Sparkles,
   Volume2,
 } from "lucide-react";
-import {
-  finishInterviewSession,
-  startInterviewSession,
-  submitInterviewAnswer,
-} from "../api/client";
+import { getStoredToken, startInterviewSession } from "../api/client";
 import { useAuth } from "../context/AuthContext";
-import { speakText } from "../utils/speech";
+import {
+  downsampleTo16kPcmBase64,
+  getWebSocketBaseUrl,
+  LiveAudioPlayer,
+} from "../utils/liveAudio";
+import { InterviewerAvatar } from "../components/interview/InterviewerAvatar";
 import { Badge } from "../components/ui/Badge";
 import { Card, CardHeader } from "../components/ui/Card";
 import { RequireAuthNotice } from "../components/ui/RequireAuthNotice";
-import { VoiceRecorderBox } from "../components/speech/VoiceRecorderBox";
 
 const MODES = ["Technical", "Project-Based", "Behavioral", "HR", "Pressure"];
 const TOPICS = [
@@ -33,442 +39,651 @@ const TOPICS = [
   "NLP",
   "Generative AI",
 ];
+const VOICES = [
+  { id: "Aoede", label: "Aoede (Warm & Natural)" },
+  { id: "Kore", label: "Kore (Clear & Crisp)" },
+  { id: "Charon", label: "Charon (Calm & Deep)" },
+  { id: "Fenrir", label: "Fenrir (Energetic)" },
+  { id: "Puck", label: "Puck (Friendly)" },
+];
 
 export function InterviewStudioPage() {
   const { isAuthenticated } = useAuth();
   const navigate = useNavigate();
 
+  // Pre-call configuration
   const [title, setTitle] = useState("AI/ML & Software Engineering Mock");
   const [mode, setMode] = useState("Technical");
+  const [voice, setVoice] = useState("Aoede");
   const [topics, setTopics] = useState(["C++", "DSA", "Python", "Machine Learning", "Generative AI"]);
   const [jd, setJd] = useState("");
-  const [speakQuestions, setSpeakQuestions] = useState(true);
 
-  const [session, setSession] = useState(null);
-  const [questionIndex, setQuestionIndex] = useState(1);
-  const [questionText, setQuestionText] = useState("");
-  const [isFollowUp, setIsFollowUp] = useState(false);
-  const [challengeNote, setChallengeNote] = useState("");
-  const [lastEval, setLastEval] = useState(null);
+  // Live call state
+  const [inCall, setInCall] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+  const [finalizing, setFinalizing] = useState(false);
+  const [sessionId, setSessionId] = useState(null);
+  const [micMuted, setMicMuted] = useState(false);
+  const [camEnabled, setCamEnabled] = useState(true);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showTranscript, setShowTranscript] = useState(false);
+  const [callSeconds, setCallSeconds] = useState(0);
 
-  const [transcript, setTranscript] = useState("");
-  const [metrics, setMetrics] = useState({
-    durationSeconds: 30,
-    hesitationEvents: 0,
-    pauseDurationSeconds: 0,
-  });
-
-  // Webcam state
-  const videoRef = useRef(null);
-  const streamRef = useRef(null);
-  const videoRecorderRef = useRef(null);
-  const videoChunksRef = useRef([]);
-  const [camActive, setCamActive] = useState(false);
-  const [camRecording, setCamRecording] = useState(false);
-  const [recordedVideoUrl, setRecordedVideoUrl] = useState(null);
-  const [camNote, setCamNote] = useState("");
-
-  const [busy, setBusy] = useState(false);
+  const [aiCaption, setAiCaption] = useState("Connecting to your live interviewer...");
+  const [userCaption, setUserCaption] = useState("");
+  const [transcriptFeed, setTranscriptFeed] = useState([]);
+  const [isAiSpeaking, setIsAiSpeaking] = useState(false);
+  const [aiVolume, setAiVolume] = useState(0);
   const [error, setError] = useState("");
 
+  // Refs for streaming hardware & sockets
+  const callContainerRef = useRef(null);
+  const userVideoRef = useRef(null);
+  const streamRef = useRef(null);
+  const wsRef = useRef(null);
+  const micCtxRef = useRef(null);
+  const processorRef = useRef(null);
+  const playerRef = useRef(null);
+  const frameIntervalRef = useRef(null);
+  const callTimerRef = useRef(null);
+  const animRef = useRef(null);
+  const micMutedRef = useRef(false);
+  const camEnabledRef = useRef(true);
+
   useEffect(() => {
+    micMutedRef.current = micMuted;
+  }, [micMuted]);
+
+  useEffect(() => {
+    camEnabledRef.current = camEnabled;
+  }, [camEnabled]);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener("fullscreenchange", onFsChange);
     return () => {
-      stopWebcam();
+      document.removeEventListener("fullscreenchange", onFsChange);
+      cleanupMediaAndSocket();
     };
   }, []);
 
-  async function startWebcam() {
-    setCamNote("");
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: true,
-        audio: true,
-      });
-      streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
+  function cleanupMediaAndSocket() {
+    if (animRef.current) cancelAnimationFrame(animRef.current);
+    if (frameIntervalRef.current) clearInterval(frameIntervalRef.current);
+    if (callTimerRef.current) clearInterval(callTimerRef.current);
+    if (processorRef.current) {
+      try {
+        processorRef.current.disconnect();
+      } catch {
+        // ignore
       }
-      setCamActive(true);
-    } catch {
-      setCamNote(
-        "Webcam/mic access unavailable or denied. You can still run the voice/text interview smoothly."
-      );
+      processorRef.current = null;
     }
-  }
-
-  function stopWebcam() {
-    if (videoRecorderRef.current && videoRecorderRef.current.state !== "inactive") {
-      videoRecorderRef.current.stop();
+    if (micCtxRef.current) {
+      micCtxRef.current.close().catch(() => {});
+      micCtxRef.current = null;
     }
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
+    if (playerRef.current) {
+      playerRef.current.close();
+      playerRef.current = null;
     }
-    setCamActive(false);
-    setCamRecording(false);
-  }
-
-  function toggleVideoRecording() {
-    if (!streamRef.current) return;
-    if (!camRecording) {
-      if (recordedVideoUrl) {
-        URL.revokeObjectURL(recordedVideoUrl);
-        setRecordedVideoUrl(null);
-      }
-      const recorder = new MediaRecorder(streamRef.current);
-      videoChunksRef.current = [];
-      recorder.ondataavailable = (e) => {
-        if (e.data.size > 0) videoChunksRef.current.push(e.data);
-      };
-      recorder.onstop = () => {
-        const blob = new Blob(videoChunksRef.current, { type: "video/webm" });
-        setRecordedVideoUrl(URL.createObjectURL(blob));
-      };
-      videoRecorderRef.current = recorder;
-      recorder.start();
-      setCamRecording(true);
-    } else {
-      videoRecorderRef.current?.stop();
-      setCamRecording(false);
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.close();
     }
+    wsRef.current = null;
   }
 
   function toggleTopic(t) {
     setTopics((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]));
   }
 
-  async function handleStart(e) {
-    e.preventDefault();
-    setBusy(true);
-    setError("");
-    setLastEval(null);
-    setChallengeNote("");
+  async function toggleBrowserFullscreen() {
     try {
-      const res = await startInterviewSession({
+      if (!document.fullscreenElement && callContainerRef.current) {
+        await callContainerRef.current.requestFullscreen();
+      } else if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // Ignore if fullscreen is blocked by browser gesture rules
+    }
+  }
+
+  async function startLiveCall(e) {
+    e.preventDefault();
+    setError("");
+    setConnecting(true);
+    setAiCaption("Connecting to live video interviewer...");
+    setUserCaption("");
+    setTranscriptFeed([]);
+    setCallSeconds(0);
+
+    try {
+      // 1. Create interview session in DB
+      const created = await startInterviewSession({
         title,
         interview_type: mode,
         job_description: jd,
         focus_topics: topics,
       });
-      setSession(res);
-      setQuestionIndex(res.current_question_index);
-      setQuestionText(res.question_text);
-      setIsFollowUp(res.is_follow_up);
-      if (speakQuestions) speakText(res.question_text);
-    } catch (err) {
-      setError(err.message || "Failed to start interview.");
-    } finally {
-      setBusy(false);
-    }
-  }
+      setSessionId(created.session_id);
 
-  async function handleSubmitAnswer(e) {
-    e.preventDefault();
-    if (!session || !transcript.trim()) return;
-    setBusy(true);
-    setError("");
-    try {
-      const res = await submitInterviewAnswer(session.session_id, {
-        question_index: questionIndex,
-        question_text: questionText,
-        is_follow_up: isFollowUp,
-        transcript,
-        duration_seconds: metrics.durationSeconds,
-        hesitation_events: metrics.hesitationEvents,
-        pause_duration_seconds: metrics.pauseDurationSeconds,
-      });
-      setLastEval(res.evaluation);
-      setTranscript("");
-      setChallengeNote(res.challenge_reason || "");
-      if (res.has_next_question && res.next_question_text) {
-        setQuestionIndex(res.next_question_index);
-        setQuestionText(res.next_question_text);
-        setIsFollowUp(res.next_is_follow_up);
-        if (speakQuestions) speakText(res.next_question_text);
-      } else {
-        const detail = await finishInterviewSession(session.session_id);
-        stopWebcam();
-        navigate(`/evaluation?session=${encodeURIComponent(detail.id)}`);
+      // 2. Request camera + mic with hardware echo cancellation
+      let mediaStream = null;
+      try {
+        mediaStream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 640 }, height: { ideal: 360 }, facingMode: "user" },
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+      } catch {
+        // Fallback to audio-only if camera unavailable
+        mediaStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+        setCamEnabled(false);
       }
+      streamRef.current = mediaStream;
+      setInCall(true);
+
+      // Try entering native browser fullscreen immediately
+      setTimeout(() => {
+        if (userVideoRef.current && mediaStream) {
+          userVideoRef.current.srcObject = mediaStream;
+        }
+        if (callContainerRef.current && callContainerRef.current.requestFullscreen) {
+          callContainerRef.current.requestFullscreen().catch(() => {});
+        }
+      }, 80);
+
+      // 3. Init 24kHz PCM playback engine + mouth-animation loop
+      const player = new LiveAudioPlayer();
+      player.ensureContext();
+      playerRef.current = player;
+
+      const tickAvatar = () => {
+        if (playerRef.current) {
+          setIsAiSpeaking(playerRef.current.isSpeaking());
+          setAiVolume(playerRef.current.getVolumeLevel());
+        }
+        animRef.current = requestAnimationFrame(tickAvatar);
+      };
+      animRef.current = requestAnimationFrame(tickAvatar);
+
+      // 4. Open bidirectional WebSocket to FastAPI -> Gemini 3.8 Live
+      const token = getStoredToken();
+      const wsBase = getWebSocketBaseUrl();
+      const wsUrl = `${wsBase}/interview/live-ws?session_id=${encodeURIComponent(
+        created.session_id
+      )}&token=${encodeURIComponent(token)}&voice=${encodeURIComponent(voice)}`;
+
+      const ws = new WebSocket(wsUrl);
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        // Setup 16kHz PCM mic streaming
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        const micCtx = new AudioCtx();
+        micCtxRef.current = micCtx;
+        const source = micCtx.createMediaStreamSource(mediaStream);
+        const processor = micCtx.createScriptProcessor(4096, 1, 1);
+        processorRef.current = processor;
+
+        processor.onaudioprocess = (ev) => {
+          if (micMutedRef.current || ws.readyState !== WebSocket.OPEN) return;
+          const float32 = ev.inputBuffer.getChannelData(0);
+          const b64 = downsampleTo16kPcmBase64(float32, micCtx.sampleRate);
+          ws.send(JSON.stringify({ type: "audio", data: b64 }));
+        };
+
+        // Connect through zero-gain sink so ScriptProcessor fires without local feedback
+        const silentGain = micCtx.createGain();
+        silentGain.gain.value = 0;
+        source.connect(processor);
+        processor.connect(silentGain);
+        silentGain.connect(micCtx.destination);
+
+        // Send compact webcam JPEG frame every 3s for visual presence
+        const snapCanvas = document.createElement("canvas");
+        snapCanvas.width = 320;
+        snapCanvas.height = 180;
+        const snapCtx = snapCanvas.getContext("2d");
+        frameIntervalRef.current = setInterval(() => {
+          if (
+            !camEnabledRef.current ||
+            !userVideoRef.current ||
+            ws.readyState !== WebSocket.OPEN ||
+            userVideoRef.current.readyState < 2
+          ) {
+            return;
+          }
+          snapCtx.drawImage(userVideoRef.current, 0, 0, 320, 180);
+          const dataUrl = snapCanvas.toDataURL("image/jpeg", 0.6);
+          const b64 = dataUrl.split(",")[1];
+          if (b64) {
+            ws.send(JSON.stringify({ type: "video", data: b64 }));
+          }
+        }, 3000);
+
+        callTimerRef.current = setInterval(() => {
+          setCallSeconds((prev) => prev + 1);
+        }, 1000);
+      };
+
+      let aiCurrentTurn = "";
+      let userCurrentTurn = "";
+
+      ws.onmessage = (event) => {
+        const msg = JSON.parse(event.data);
+        if (msg.type === "ready") {
+          setConnecting(false);
+        } else if (msg.type === "audio" && msg.data) {
+          playerRef.current?.playPcm24kBase64(msg.data);
+        } else if (msg.type === "interrupted") {
+          playerRef.current?.interrupt();
+        } else if (msg.type === "ai_transcript" && msg.text) {
+          if (userCurrentTurn.trim()) {
+            const finalizedUser = userCurrentTurn.trim();
+            setTranscriptFeed((prev) => [...prev, { role: "you", text: finalizedUser }]);
+            userCurrentTurn = "";
+            setUserCaption("");
+          }
+          aiCurrentTurn += msg.text;
+          setAiCaption(aiCurrentTurn);
+        } else if (msg.type === "user_transcript" && msg.text) {
+          if (aiCurrentTurn.trim()) {
+            const finalizedAi = aiCurrentTurn.trim();
+            setTranscriptFeed((prev) => [...prev, { role: "interviewer", text: finalizedAi }]);
+            aiCurrentTurn = "";
+          }
+          userCurrentTurn += msg.text;
+          setUserCaption(userCurrentTurn);
+        } else if (msg.type === "turn_complete") {
+          if (aiCurrentTurn.trim()) {
+            const finalizedAi = aiCurrentTurn.trim();
+            setTranscriptFeed((prev) => [...prev, { role: "interviewer", text: finalizedAi }]);
+            aiCurrentTurn = "";
+          }
+        } else if (msg.type === "finalized") {
+          cleanupMediaAndSocket();
+          if (document.fullscreenElement) {
+            document.exitFullscreen().catch(() => {});
+          }
+          setInCall(false);
+          setFinalizing(false);
+          navigate(`/evaluation?session=${encodeURIComponent(msg.session_id)}`);
+        } else if (msg.type === "error") {
+          setError(msg.message || "Live interview stream encountered an error.");
+          setConnecting(false);
+        }
+      };
+
+      ws.onerror = () => {
+        setError("WebSocket connection error. Check that the backend server is running.");
+        setConnecting(false);
+      };
+
+      ws.onclose = () => {
+        setConnecting(false);
+      };
     } catch (err) {
-      setError(err.message || "Failed to evaluate answer.");
-    } finally {
-      setBusy(false);
+      setError(err.message || "Could not start live video interview (check mic/camera permissions).");
+      setConnecting(false);
+      setInCall(false);
+      cleanupMediaAndSocket();
     }
   }
 
-  async function handleFinishEarly() {
-    if (!session) return;
-    setBusy(true);
-    try {
-      const detail = await finishInterviewSession(session.session_id);
-      stopWebcam();
-      navigate(`/evaluation?session=${encodeURIComponent(detail.id)}`);
-    } catch (err) {
-      setError(err.message || "Failed to finalize interview.");
-    } finally {
-      setBusy(false);
+  function handleToggleCamera() {
+    const next = !camEnabled;
+    setCamEnabled(next);
+    if (streamRef.current) {
+      streamRef.current.getVideoTracks().forEach((t) => {
+        t.enabled = next;
+      });
+    }
+  }
+
+  function handleEndCall() {
+    setFinalizing(true);
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: "end" }));
+    } else {
+      cleanupMediaAndSocket();
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      }
+      setInCall(false);
+      setFinalizing(false);
+      if (sessionId) {
+        navigate(`/evaluation?session=${encodeURIComponent(sessionId)}`);
+      }
     }
   }
 
   if (!isAuthenticated) return <RequireAuthNotice title="AI Interview Studio" />;
 
-  return (
-    <div className="mx-auto max-w-6xl space-y-6">
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        {/* Webcam Preview & Recording Panel */}
-        <Card className="lg:col-span-1">
-          <CardHeader
-            title="Webcam & Delivery Studio"
-            subtitle="Local preview & self-review recording"
-            badge={<Badge variant="purple">WebRTC-Ready</Badge>}
-          />
-          <div className="overflow-hidden rounded-xl border border-white/10 bg-[#090D18]">
-            <video
-              ref={videoRef}
-              autoPlay
-              muted
-              playsInline
-              className="aspect-video w-full bg-[#090D18] object-cover"
-            />
+  // ---------------- FULL-SCREEN LIVE VIDEO CALL STAGE ----------------
+  if (inCall) {
+    const mins = String(Math.floor(callSeconds / 60)).padStart(2, "0");
+    const secs = String(callSeconds % 60).padStart(2, "0");
+
+    return (
+      <div
+        ref={callContainerRef}
+        className="fixed inset-0 z-50 flex flex-col bg-[#060A14] text-[#F8FAFC]"
+      >
+        {/* Top Call Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-[#0B1120]/90 px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-3">
+            <Badge variant="blue">{mode} Interview</Badge>
+            <span className="font-display text-sm font-semibold text-[#F8FAFC] sm:text-base">
+              {title}
+            </span>
           </div>
-          <div className="mt-3 flex flex-wrap gap-2">
-            {!camActive ? (
-              <button
-                type="button"
-                onClick={startWebcam}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#60A5FA]/20 px-3 py-1.5 text-xs font-semibold text-[#60A5FA]"
-              >
-                <Camera className="h-3.5 w-3.5" aria-hidden="true" />
-                Enable Webcam
-              </button>
-            ) : (
-              <>
+          <div className="flex items-center gap-3">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#151E30] px-3 py-1 text-xs font-mono text-[#4ADE80]">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-[#4ADE80]" />
+              {mins}:{secs}
+            </span>
+            <button
+              type="button"
+              onClick={toggleBrowserFullscreen}
+              className="rounded-xl border border-white/10 bg-[#151E30] p-2 text-[#94A3B8] hover:text-[#F8FAFC]"
+              title={isFullscreen ? "Exit Fullscreen" : "Enter Fullscreen"}
+            >
+              {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+            </button>
+          </div>
+        </div>
+
+        {error && (
+          <div className="mx-4 mt-3 flex items-center gap-2 rounded-xl border border-[#FBBF24]/40 bg-[#FBBF24]/15 px-4 py-2 text-xs text-[#FBBF24]">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        {/* Center Video Call Grid */}
+        <div className="relative flex min-h-0 flex-1 gap-4 p-4 sm:p-6">
+          <div className="relative flex-1 overflow-hidden rounded-3xl">
+            <InterviewerAvatar
+              name="Alex Rivera"
+              role={`Live ${mode} Interviewer`}
+              voiceLabel={voice}
+              isSpeaking={isAiSpeaking}
+              volumeLevel={aiVolume}
+              statusText={
+                finalizing
+                  ? "Saving & evaluating interview..."
+                  : connecting
+                  ? "Connecting live voice..."
+                  : isAiSpeaking
+                  ? "Speaking (interrupt anytime)"
+                  : micMuted
+                  ? "Mic muted"
+                  : "Listening — speak naturally"
+              }
+            />
+
+            {/* Live Subtitles / Captions Bar */}
+            <div className="pointer-events-none absolute inset-x-4 bottom-4 flex flex-col items-center gap-2 sm:inset-x-12">
+              {aiCaption && (
+                <div className="max-w-3xl rounded-2xl border border-white/10 bg-[#090D18]/85 px-4 py-2.5 text-center text-sm text-[#F8FAFC] shadow-2xl backdrop-blur-md">
+                  <span className="mr-2 text-xs font-semibold text-[#60A5FA]">Interviewer:</span>
+                  {aiCaption}
+                </div>
+              )}
+              {userCaption && (
+                <div className="max-w-2xl rounded-xl border border-[#4ADE80]/30 bg-[#090D18]/80 px-3.5 py-1.5 text-center text-xs text-[#4ADE80] backdrop-blur-md">
+                  You: {userCaption}
+                </div>
+              )}
+            </div>
+
+            {/* Candidate Self-View PiP */}
+            <div className="absolute right-4 bottom-24 w-36 overflow-hidden rounded-2xl border border-white/20 bg-[#090D18] shadow-2xl sm:bottom-5 sm:w-52">
+              <video
+                ref={userVideoRef}
+                autoPlay
+                muted
+                playsInline
+                className={`aspect-video w-full object-cover ${camEnabled ? "block" : "hidden"}`}
+              />
+              {!camEnabled && (
+                <div className="flex aspect-video w-full items-center justify-center bg-[#151E30] text-xs text-[#94A3B8]">
+                  Camera Off
+                </div>
+              )}
+              <div className="flex items-center justify-between bg-[#090D18]/90 px-2.5 py-1 text-[10px] text-[#94A3B8]">
+                <span>You (Candidate)</span>
+                <span className={micMuted ? "text-[#FBBF24]" : "text-[#4ADE80]"}>
+                  {micMuted ? "Muted" : "Live"}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Optional Slide-Over Transcript Panel */}
+          {showTranscript && (
+            <aside className="hidden w-80 flex-col rounded-3xl border border-white/10 bg-[#0F1629] p-4 lg:flex">
+              <div className="mb-3 font-display text-sm font-semibold text-[#F8FAFC]">
+                Live Transcript
+              </div>
+              <div className="flex-1 space-y-2.5 overflow-y-auto text-xs">
+                {transcriptFeed.map((item, idx) => (
+                  <div
+                    key={idx}
+                    className={`rounded-xl p-2.5 ${
+                      item.role === "you"
+                        ? "bg-[#60A5FA]/15 text-[#F8FAFC]"
+                        : "border border-white/10 bg-[#151E30] text-[#94A3B8]"
+                    }`}
+                  >
+                    <div className="mb-0.5 text-[10px] font-semibold uppercase text-[#60A5FA]">
+                      {item.role === "you" ? "You" : "Alex Rivera"}
+                    </div>
+                    <p>{item.text}</p>
+                  </div>
+                ))}
+              </div>
+            </aside>
+          )}
+        </div>
+
+        {/* Bottom Zoom/Meet Control Bar */}
+        <div className="flex items-center justify-center gap-3 border-t border-white/10 bg-[#0B1120]/95 px-4 py-4">
+          <button
+            type="button"
+            onClick={() => setMicMuted((m) => !m)}
+            className={`inline-flex items-center gap-2 rounded-2xl px-4 py-3 text-xs font-semibold transition-colors ${
+              micMuted
+                ? "bg-[#FBBF24] text-[#090D18]"
+                : "border border-white/15 bg-[#151E30] text-[#F8FAFC] hover:border-[#60A5FA]/50"
+            }`}
+          >
+            {micMuted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+            {micMuted ? "Unmute" : "Mic Live"}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleToggleCamera}
+            className={`inline-flex items-center gap-2 rounded-2xl px-4 py-3 text-xs font-semibold transition-colors ${
+              !camEnabled
+                ? "bg-slate-700 text-[#F8FAFC]"
+                : "border border-white/15 bg-[#151E30] text-[#F8FAFC] hover:border-[#60A5FA]/50"
+            }`}
+          >
+            {camEnabled ? <Camera className="h-4 w-4" /> : <CameraOff className="h-4 w-4" />}
+            {camEnabled ? "Cam On" : "Cam Off"}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowTranscript((s) => !s)}
+            className="hidden items-center gap-2 rounded-2xl border border-white/15 bg-[#151E30] px-4 py-3 text-xs font-semibold text-[#F8FAFC] hover:border-[#60A5FA]/50 lg:inline-flex"
+          >
+            <MessageSquareText className="h-4 w-4" />
+            Transcript
+          </button>
+
+          <button
+            type="button"
+            disabled={finalizing}
+            onClick={handleEndCall}
+            className="inline-flex items-center gap-2 rounded-2xl bg-rose-500 px-5 py-3 text-xs font-semibold text-white shadow-lg shadow-rose-500/25 hover:bg-rose-600 disabled:opacity-50"
+          >
+            <PhoneOff className="h-4 w-4" />
+            {finalizing ? "Evaluating Call..." : "End Call & Evaluate"}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // ---------------- PRE-CALL SETUP LOBBY ----------------
+  return (
+    <div className="mx-auto max-w-4xl space-y-6">
+      <Card>
+        <CardHeader
+          title="Live AI Video Call Interview"
+          subtitle="Full-screen hands-free conversation with natural Gemini native voice & real-time cross-questioning"
+          badge={<Badge variant="success">Real-Time Voice + Video</Badge>}
+        />
+
+        {error && (
+          <div className="mb-4 flex items-center gap-2 rounded-xl border border-[#FBBF24]/40 bg-[#FBBF24]/10 p-3 text-xs text-[#FBBF24]">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            {error}
+          </div>
+        )}
+
+        <form onSubmit={startLiveCall} className="space-y-5">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-[#94A3B8]">
+                Interview Title
+              </label>
+              <input
+                type="text"
+                required
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                className="w-full rounded-xl border border-white/10 bg-[#090D18] px-3 py-2 text-sm text-[#F8FAFC]"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-[#94A3B8]">
+                Natural Interviewer Voice (No Robotic TTS)
+              </label>
+              <div className="relative">
+                <Volume2 className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-[#60A5FA]" />
+                <select
+                  value={voice}
+                  onChange={(e) => setVoice(e.target.value)}
+                  className="w-full rounded-xl border border-white/10 bg-[#090D18] py-2 pr-3 pl-9 text-sm text-[#F8FAFC]"
+                >
+                  {VOICES.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <span className="mb-1.5 block text-xs font-medium text-[#94A3B8]">
+              Interview Mode
+            </span>
+            <div className="flex flex-wrap gap-2">
+              {MODES.map((m) => (
                 <button
+                  key={m}
                   type="button"
-                  onClick={toggleVideoRecording}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${
-                    camRecording
-                      ? "bg-[#FBBF24] text-[#090D18]"
-                      : "bg-[#4ADE80]/20 text-[#4ADE80]"
+                  onClick={() => setMode(m)}
+                  className={`rounded-xl border px-3 py-1.5 text-xs font-medium ${
+                    mode === m
+                      ? "border-[#A78BFA] bg-[#A78BFA]/20 text-[#A78BFA]"
+                      : "border-white/10 bg-[#090D18] text-[#94A3B8]"
                   }`}
                 >
-                  {camRecording ? "Stop Video Rec" : "Record Video"}
+                  {m}
                 </button>
-                <button
-                  type="button"
-                  onClick={stopWebcam}
-                  className="inline-flex items-center gap-1 rounded-xl border border-white/10 px-3 py-1.5 text-xs text-[#94A3B8]"
-                >
-                  <CameraOff className="h-3.5 w-3.5" aria-hidden="true" />
-                  Off
-                </button>
-              </>
-            )}
+              ))}
+            </div>
           </div>
-          {camNote && <p className="mt-2 text-xs text-[#FBBF24]">{camNote}</p>}
-          {recordedVideoUrl && (
-            <div className="mt-3">
-              <div className="mb-1 text-[11px] font-medium text-[#94A3B8]">
-                Recorded Self-Review Clip
-              </div>
-              <video controls src={recordedVideoUrl} className="w-full rounded-xl border border-white/10" />
+
+          <div>
+            <span className="mb-1.5 block text-xs font-medium text-[#94A3B8]">
+              Technical Focus Topics
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {TOPICS.map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => toggleTopic(t)}
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${
+                    topics.includes(t)
+                      ? "border-[#60A5FA]/50 bg-[#60A5FA]/20 text-[#60A5FA]"
+                      : "border-white/10 bg-[#090D18] text-[#94A3B8]"
+                  }`}
+                >
+                  {t}
+                </button>
+              ))}
             </div>
-          )}
-          <p className="mt-3 text-[11px] leading-relaxed text-[#94A3B8]">
-            Honest mode notice: Webcam preview/recording runs locally in your browser alongside turn-based AI voice questions and spoken evaluation.
-          </p>
-        </Card>
+          </div>
 
-        {/* Interview Flow */}
-        <Card className="lg:col-span-2">
-          <CardHeader
-            title={session ? session.title : "Configure Mock Interview"}
-            subtitle={
-              session
-                ? `${session.interview_type} Mode · Question ${questionIndex}`
-                : "Personalized around CS, C++, DSA, AI/ML, and your target job description"
-            }
-            badge={
-              isFollowUp ? (
-                <Badge variant="warning">Probing Follow-Up</Badge>
-              ) : (
-                <Badge variant="blue">{session ? "Live Session" : "Ready"}</Badge>
-              )
-            }
-            action={
-              <label className="flex items-center gap-1.5 text-xs text-[#94A3B8]">
-                <input
-                  type="checkbox"
-                  checked={speakQuestions}
-                  onChange={(e) => setSpeakQuestions(e.target.checked)}
-                />
-                Spoken AI voice
-              </label>
-            }
-          />
+          <div>
+            <label className="mb-1 block text-xs font-medium text-[#94A3B8]">
+              Optional Job Description / Project Context
+            </label>
+            <textarea
+              rows={3}
+              value={jd}
+              onChange={(e) => setJd(e.target.value)}
+              placeholder="Paste target JD requirements or describe your key ML/C++ project..."
+              className="w-full rounded-xl border border-white/10 bg-[#090D18] p-3 text-xs text-[#F8FAFC]"
+            />
+          </div>
 
-          {error && (
-            <div className="mb-4 flex items-center gap-2 rounded-xl border border-[#FBBF24]/40 bg-[#FBBF24]/10 p-3 text-xs text-[#FBBF24]">
-              <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-              {error}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#60A5FA]/20 bg-[#60A5FA]/5 p-4 text-xs text-[#94A3B8]">
+            <div className="flex items-start gap-2.5">
+              <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#60A5FA]" />
+              <span>
+                Tip: Wear headphones for the cleanest hands-free conversation. Just speak naturally—the interviewer listens, cross-questions in real time, and saves your full evaluation when you hang up.
+              </span>
             </div>
-          )}
+          </div>
 
-          {!session ? (
-            <form onSubmit={handleStart} className="space-y-4">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[#94A3B8]">
-                  Session Title
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  className="w-full rounded-xl border border-white/10 bg-[#090D18] px-3 py-2 text-sm text-[#F8FAFC]"
-                />
-              </div>
-
-              <div>
-                <span className="mb-1.5 block text-xs font-medium text-[#94A3B8]">
-                  Interview Type
-                </span>
-                <div className="flex flex-wrap gap-2">
-                  {MODES.map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => setMode(m)}
-                      className={`rounded-xl border px-3 py-1.5 text-xs font-medium ${
-                        mode === m
-                          ? "border-[#A78BFA] bg-[#A78BFA]/20 text-[#A78BFA]"
-                          : "border-white/10 bg-[#090D18] text-[#94A3B8]"
-                      }`}
-                    >
-                      {m}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <span className="mb-1.5 block text-xs font-medium text-[#94A3B8]">
-                  Technical Focus Topics
-                </span>
-                <div className="flex flex-wrap gap-1.5">
-                  {TOPICS.map((t) => (
-                    <button
-                      key={t}
-                      type="button"
-                      onClick={() => toggleTopic(t)}
-                      className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${
-                        topics.includes(t)
-                          ? "border-[#60A5FA]/50 bg-[#60A5FA]/20 text-[#60A5FA]"
-                          : "border-white/10 bg-[#090D18] text-[#94A3B8]"
-                      }`}
-                    >
-                      {t}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[#94A3B8]">
-                  Optional Job Description / Project Context
-                </label>
-                <textarea
-                  rows={3}
-                  value={jd}
-                  onChange={(e) => setJd(e.target.value)}
-                  placeholder="Paste target JD requirements or describe your key ML/C++ project..."
-                  className="w-full rounded-xl border border-white/10 bg-[#090D18] p-3 text-xs text-[#F8FAFC]"
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={busy}
-                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#60A5FA] to-[#A78BFA] px-5 py-2.5 text-xs font-semibold text-[#090D18]"
-              >
-                <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                {busy ? "Preparing Interviewer..." : "Start Interview Session"}
-              </button>
-            </form>
-          ) : (
-            <div className="space-y-4">
-              {challengeNote && (
-                <div className="rounded-xl border border-[#FBBF24]/30 bg-[#FBBF24]/10 px-3.5 py-2 text-xs text-[#FBBF24]">
-                  {challengeNote}
-                </div>
-              )}
-
-              <div className="rounded-2xl border border-[#60A5FA]/30 bg-[#090D18]/80 p-4">
-                <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#60A5FA]">
-                    <Briefcase className="h-3.5 w-3.5" aria-hidden="true" />
-                    Interviewer · Question {questionIndex}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => speakText(questionText)}
-                    className="inline-flex items-center gap-1 text-xs text-[#60A5FA]"
-                  >
-                    <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    Replay
-                  </button>
-                </div>
-                <p className="text-base font-medium leading-relaxed text-[#F8FAFC]">
-                  {questionText}
-                </p>
-              </div>
-
-              <form onSubmit={handleSubmitAnswer} className="space-y-3">
-                <VoiceRecorderBox
-                  value={transcript}
-                  onChange={setTranscript}
-                  onMetricsChange={setMetrics}
-                  placeholder="Answer aloud using the microphone or type your response..."
-                />
-                <div className="flex flex-wrap justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={handleFinishEarly}
-                    disabled={busy}
-                    className="rounded-xl border border-white/10 px-4 py-2 text-xs font-medium text-[#94A3B8] hover:text-[#F8FAFC]"
-                  >
-                    Finish &amp; View Evaluation
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={busy || !transcript.trim()}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#60A5FA] to-[#A78BFA] px-5 py-2 text-xs font-semibold text-[#090D18] disabled:opacity-50"
-                  >
-                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    {busy ? "Evaluating Answer..." : "Submit Answer"}
-                  </button>
-                </div>
-              </form>
-
-              {lastEval && (
-                <div className="rounded-xl border border-[#4ADE80]/30 bg-[#4ADE80]/5 p-3.5 text-xs">
-                  <div className="font-semibold text-[#4ADE80]">
-                    Previous Answer Snapshot: {lastEval.wpm} WPM · {lastEval.word_count} words ·{" "}
-                    {lastEval.hesitation_events} hesitation(s)
-                  </div>
-                  <p className="mt-1 text-[#94A3B8]">
-                    Stronger framing: <span className="text-[#F8FAFC]">{lastEval.stronger_alternative}</span>
-                  </p>
-                </div>
-              )}
-            </div>
-          )}
-        </Card>
-      </div>
+          <button
+            type="submit"
+            disabled={connecting}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#60A5FA] to-[#A78BFA] px-5 py-3 text-sm font-semibold text-[#090D18] transition-opacity hover:opacity-90 disabled:opacity-50"
+          >
+            <Play className="h-4 w-4" />
+            {connecting ? "Joining Video Call..." : "Join Full-Screen Live Video Interview"}
+          </button>
+        </form>
+      </Card>
     </div>
   );
 }

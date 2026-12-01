@@ -312,6 +312,12 @@ VOCAL_EXERCISES: List[Dict[str, Any]] = [
 ]
 
 
+def _to_local_date(dt: datetime) -> date:
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone().date()
+
+
 class Phase8Service:
     def list_videos(self) -> List[VideoResourceOut]:
         daily_idx = date.today().toordinal() % len(CURATED_VIDEOS)
@@ -521,12 +527,12 @@ class Phase8Service:
             if lg.log_date in buckets:
                 buckets[lg.log_date]["minutes"] += lg.minutes
         for sp in speaking_sessions:
-            d = sp.created_at.date()
+            d = _to_local_date(sp.created_at)
             if d in buckets:
                 buckets[d]["fluencies"].append(sp.fluency_score)
                 buckets[d]["hesitations"] += sp.hesitation_events
         for iv in interviews:
-            d = iv.created_at.date()
+            d = _to_local_date(iv.created_at)
             if d in buckets and iv.overall_score is not None:
                 buckets[d]["interviews"].append(iv.overall_score)
 
@@ -554,7 +560,7 @@ class Phase8Service:
             )
 
         today = date.today()
-        today_speaking = [s for s in speaking_sessions if s.created_at.date() == today]
+        today_speaking = [s for s in speaking_sessions if _to_local_date(s.created_at) == today]
         today_summary = {
             "speaking_sessions_today": len(today_speaking),
             "words_spoken_today": sum(s.word_count for s in today_speaking),

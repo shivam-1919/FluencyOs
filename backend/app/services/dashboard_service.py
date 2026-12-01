@@ -165,13 +165,15 @@ class DashboardService:
 
         fluency_by_day: Dict[date, List[int]] = {}
         for sp in speaking_rows:
-            d = sp.created_at.date()
+            dt = sp.created_at if sp.created_at.tzinfo else sp.created_at.replace(tzinfo=timezone.utc)
+            d = dt.astimezone().date()
             fluency_by_day.setdefault(d, []).append(sp.fluency_score)
 
         interview_by_day: Dict[date, List[int]] = {}
         for iv in interview_rows:
             if iv.overall_score is not None:
-                d = iv.created_at.date()
+                dt = iv.created_at if iv.created_at.tzinfo else iv.created_at.replace(tzinfo=timezone.utc)
+                d = dt.astimezone().date()
                 interview_by_day.setdefault(d, []).append(iv.overall_score)
 
         completed_task_minutes = sum(t.duration_minutes for t in tasks if t.completed)
