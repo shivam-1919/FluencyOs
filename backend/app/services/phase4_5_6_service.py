@@ -682,54 +682,21 @@ class Phase456Service:
             raise KeyError("Interview session not found.")
 
         pref_provider = user.profile.ai_provider_preference if user.profile else None
-        speech_eval = await analyze_speaking_response(
-            prompt_text=payload.question_text,
+        ev = await self._evaluate_interview_turn_strict(
+            session=session,
+            question_text=payload.question_text,
             transcript=payload.transcript,
             duration_seconds=payload.duration_seconds,
             hesitation_events=payload.hesitation_events,
             pause_duration_seconds=payload.pause_duration_seconds,
             preferred_provider=pref_provider,
-            technical_context=f"{session.interview_type} interview ({', '.join(session.focus_topics)})",
         )
-
-        # Measurable vs. Subjective Estimate breakdown
+        speech_eval = ev["speech_eval"]
         wc = speech_eval["word_count"]
-        conciseness_est = 85 if 45 <= wc <= 150 else (62 if wc < 45 else 70)
-        has_reasoning_markers = any(
-            kw in payload.transcript.lower()
-            for kw in ["because", "trade-off", "complexity", "latency", "memory", "result", "improved", "o(", "accuracy"]
-        )
-        relevance_est = min(92, max(45, (72 if wc >= 30 else 50) + (14 if has_reasoning_markers else 0)))
-        technical_est = min(92, max(42, (66 if wc >= 25 else 46) + (18 if has_reasoning_markers else 0)))
-        grammar_est = max(45, 90 - len(speech_eval["grammar_feedback"]) * 9)
-        vocab_est = min(94, max(48, int(round(speech_eval["vocabulary_diversity"] * 120))))
-        delivery_est = speech_eval["fluency_score"]
-
-        metrics_json: Dict[str, Any] = {
-            "measured": {
-                "word_count": wc,
-                "duration_seconds": speech_eval["duration_seconds"],
-                "wpm": speech_eval["wpm"],
-                "filler_count": speech_eval["filler_count"],
-                "hesitation_events": speech_eval["hesitation_events"],
-                "pause_duration_seconds": speech_eval["pause_duration_seconds"],
-            },
-            "estimates": {
-                "relevance": relevance_est,
-                "technical_correctness": technical_est,
-                "conciseness": conciseness_est,
-                "grammar": grammar_est,
-                "vocabulary": vocab_est,
-                "delivery": delivery_est,
-            },
-        }
-
-        stronger_alt = (
-            speech_eval["stronger_alternatives"][0]
-            if speech_eval["stronger_alternatives"]
-            else "Lead with your architectural decision, quantify one constraint, and state the final outcome."
-        )
-        improvements = list(speech_eval["coaching_tips"])
+        metrics_json = ev["metrics_json"]
+        stronger_alt = ev["what_to_speak"]
+        improvements = ev["improvements"]
+        has_reasoning_markers = metrics_json["estimates"]["technical_correctness"] >= 60
 
         # Decide dynamic follow-up if answer is vague/short and not already a follow-up
         needs_challenge = (not payload.is_follow_up) and (wc < 35 or not has_reasoning_markers)
@@ -845,12 +812,223 @@ class Phase456Service:
             challenge_reason=challenge_reason,
         )
 
+    async def _evaluate_interview_turn_strict(
+        self,
+        *,
+        session: InterviewSession,
+        question_text: str,
+        transcript: str,
+        duration_seconds: float,
+        hesitation_events: int = 0,
+        pause_duration_seconds: float = 0.0,
+        timestamp_label: str = "",
+        stuck_moments: Optional[List[Dict[str, Any]]] = None,
+        preferred_provider: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Strict FAANG-bar evaluation combining measured speech data with honest AI rubric grading."""
+        speech_eval = await analyze_speaking_response(
+            prompt_text=question_text,
+            transcript=transcript,
+            duration_seconds=duration_seconds,
+            hesitation_events=hesitation_events,
+            pause_duration_seconds=pause_duration_seconds,
+            preferred_provider=preferred_provider,
+            technical_context=f"{session.interview_type} interview ({', '.join(session.focus_topics)})",
+        )
+
+        wc = speech_eval["word_count"]
+        lowered = transcript.lower()
+        gives_up = any(
+            phrase in lowered
+            for phrase in ["don't know", "do not know", "no idea", "not sure", "i forgot", "can't remember", "skip"]
+        )
+        reasoning_hits = sum(
+            1
+            for kw in [
+                "because",
+                "trade-off",
+                "tradeoff",
+                "complexity",
+                "latency",
+                "memory",
+                "cache",
+                "throughput",
+                "index",
+                "bottleneck",
+                "edge case",
+                "o(",
+                "percent",
+                "%",
+                "ms",
+                "gb",
+            ]
+            if kw in lowered
+        )
+
+        # Honest uninflated fallback scoring
+        if wc < 8 or gives_up:
+            tech_score = 15 if gives_up else max(8, wc * 2)
+            rel_score = 18 if gives_up else max(10, wc * 2)
+            concise_score = 20
+        else:
+            depth_pts = min(28, int(wc * 0.4))
+            tech_score = max(18, min(80, 22 + depth_pts + min(26, reasoning_hits * 9) - speech_eval["filler_count"] * 3))
+            rel_score = max(20, min(82, 28 + depth_pts + min(20, reasoning_hits * 7)))
+            concise_score = 78 if 40 <= wc <= 150 else (45 if wc < 25 else 60)
+
+        grammar_score = max(25, 92 - len(speech_eval["grammar_feedback"]) * 12)
+        word_sel_score = max(
+            25,
+            min(
+                90,
+                int(round(speech_eval["vocabulary_diversity"] * 105))
+                - len(speech_eval.get("word_selection_feedback", [])) * 10,
+            ),
+        )
+        delivery_score = speech_eval["fluency_score"]
+
+        why_this_score = (
+            "Answer was too brief or lacked concrete technical depth, trade-offs, and measurable impact."
+            if tech_score < 50
+            else "Covered basic concepts, though deeper complexity/edge-case justification would raise the bar."
+        )
+        verdict = (
+            "Strong Hire"
+            if tech_score >= 82
+            else ("Hire" if tech_score >= 66 else ("Lean No-Hire" if tech_score >= 45 else "No-Hire"))
+        )
+        what_to_speak = (
+            f"A stronger spoken response would directly address '{question_text[:80]}' by stating the core mechanism first, "
+            "explaining one concrete time/memory trade-off with numbers, and finishing with an edge case or production failure mode."
+        )
+        word_selection_issues = list(speech_eval.get("word_selection_feedback", []))
+        grammar_issues = list(speech_eval.get("grammar_feedback", []))
+        improvements = list(speech_eval.get("coaching_tips", []))
+
+        provider = get_ai_provider(preferred=preferred_provider)
+        try:
+            ai_eval = await provider.generate_json(
+                system_prompt=(
+                    "You are a strict FAANG Senior Staff Interviewer & Hiring Committee Evaluator. "
+                    "NEVER inflate scores or flatter weak answers. Grade strictly:\n"
+                    "- 0-20: 'I don't know', wrong, off-topic, or <10 words.\n"
+                    "- 21-45: Vague/textbook-only, missing complexity/trade-offs/metrics, or dodges follow-up.\n"
+                    "- 46-64: Partially right but lacks depth, edge cases, or clear structure.\n"
+                    "- 65-79: Solid hire-bar answer with concrete reasoning and clear English.\n"
+                    "- 80-94: Strong senior-level precision with trade-offs, metrics, and crisp delivery."
+                ),
+                prompt=(
+                    f"Interview Mode: {session.interview_type} | Focus: {', '.join(session.focus_topics)}\n"
+                    f"Timestamp: {timestamp_label or 'N/A'}\n"
+                    f"Question: {question_text}\n"
+                    f"Candidate Transcript: {transcript}\n"
+                    f"Measured Delivery: {wc} words, {speech_eval['wpm']} WPM, "
+                    f"{speech_eval['filler_count']} fillers, {hesitation_events} stuck pauses ({pause_duration_seconds}s).\n\n"
+                    "Return JSON with keys:\n"
+                    "- technical_correctness (int 0-100)\n"
+                    "- relevance (int 0-100)\n"
+                    "- conciseness (int 0-100)\n"
+                    "- grammar_score (int 0-100)\n"
+                    "- word_selection_score (int 0-100)\n"
+                    "- verdict ('No-Hire' | 'Lean No-Hire' | 'Hire' | 'Strong Hire')\n"
+                    "- why_this_score (1-2 blunt sentences explaining exact deductions)\n"
+                    "- word_selection_issues (list of {weak_phrase, suggested_words, reason}, max 3)\n"
+                    "- grammar_issues (list of {original, correction, explanation}, max 3)\n"
+                    "- what_you_should_have_spoken (a realistic 3-5 sentence first-person spoken script the candidate SHOULD have said on behalf of their actual experience/question)\n"
+                    "- improvements (list of 2-3 specific drills/fixes)"
+                ),
+            )
+            for key, default_val in [
+                ("technical_correctness", tech_score),
+                ("relevance", rel_score),
+                ("conciseness", concise_score),
+                ("grammar_score", grammar_score),
+                ("word_selection_score", word_sel_score),
+            ]:
+                if isinstance(ai_eval.get(key), (int, float)):
+                    clamped = max(0, min(100, int(round(ai_eval[key]))))
+                    if key == "technical_correctness":
+                        tech_score = clamped
+                    elif key == "relevance":
+                        rel_score = clamped
+                    elif key == "conciseness":
+                        concise_score = clamped
+                    elif key == "grammar_score":
+                        grammar_score = clamped
+                    elif key == "word_selection_score":
+                        word_sel_score = clamped
+
+            if ai_eval.get("verdict") in ("No-Hire", "Lean No-Hire", "Hire", "Strong Hire"):
+                verdict = str(ai_eval["verdict"])
+            if ai_eval.get("why_this_score"):
+                why_this_score = str(ai_eval["why_this_score"])
+            if ai_eval.get("what_you_should_have_spoken"):
+                what_to_speak = str(ai_eval["what_you_should_have_spoken"])
+            if isinstance(ai_eval.get("word_selection_issues"), list):
+                for item in ai_eval["word_selection_issues"][:3]:
+                    if isinstance(item, dict) and item.get("weak_phrase") and item.get("suggested_words"):
+                        word_selection_issues.append(
+                            {
+                                "weak_phrase": str(item["weak_phrase"]),
+                                "suggested_words": str(item["suggested_words"]),
+                                "reason": str(item.get("reason", "Weak or imprecise word selection")),
+                            }
+                        )
+            if isinstance(ai_eval.get("grammar_issues"), list):
+                for item in ai_eval["grammar_issues"][:3]:
+                    if isinstance(item, dict) and item.get("original") and item.get("correction"):
+                        grammar_issues.append(
+                            {
+                                "original": str(item["original"]),
+                                "correction": str(item["correction"]),
+                                "explanation": str(item.get("explanation", "")),
+                            }
+                        )
+            if isinstance(ai_eval.get("improvements"), list) and ai_eval["improvements"]:
+                improvements = [str(i) for i in ai_eval["improvements"][:3] if i]
+        except (ProviderUnavailableError, Exception):
+            pass
+
+        metrics_json: Dict[str, Any] = {
+            "timestamp": timestamp_label,
+            "stuck_moments": stuck_moments or [],
+            "verdict": verdict,
+            "why_this_score": why_this_score,
+            "word_selection_issues": word_selection_issues[:4],
+            "measured": {
+                "word_count": wc,
+                "duration_seconds": speech_eval["duration_seconds"],
+                "wpm": speech_eval["wpm"],
+                "filler_count": speech_eval["filler_count"],
+                "hesitation_events": speech_eval["hesitation_events"],
+                "pause_duration_seconds": speech_eval["pause_duration_seconds"],
+            },
+            "estimates": {
+                "relevance": rel_score,
+                "technical_correctness": tech_score,
+                "conciseness": concise_score,
+                "grammar": grammar_score,
+                "word_selection": word_sel_score,
+                "delivery": delivery_score,
+            },
+        }
+
+        return {
+            "speech_eval": speech_eval,
+            "metrics_json": metrics_json,
+            "what_to_speak": what_to_speak,
+            "grammar_issues": grammar_issues[:4],
+            "word_selection_issues": word_selection_issues[:4],
+            "improvements": improvements,
+        }
+
     async def finalize_live_turns(
         self,
         db: Session,
         user: User,
         session_id: str,
         turns: List[Dict[str, Any]],
+        full_transcript: Optional[List[Dict[str, Any]]] = None,
     ) -> InterviewSessionDetail:
         """Evaluate and save all captured Q&A turns from a real-time Gemini Live video call."""
         session = db.scalar(
@@ -868,42 +1046,27 @@ class Phase456Service:
             a_text = str(turn.get("answer") or "").strip()
             if not a_text:
                 continue
-            dur = float(turn.get("duration_seconds") or 15.0)
-            speech_eval = await analyze_speaking_response(
-                prompt_text=q_text,
+            dur = float(turn.get("duration_seconds") or 12.0)
+            stuck_moments = turn.get("stuck_moments") or []
+            hes_count = int(turn.get("hesitation_events") or len(stuck_moments))
+            pause_sec = float(
+                turn.get("pause_duration_seconds")
+                or sum(float(m.get("pause_sec", 0.0)) for m in stuck_moments)
+            )
+            ts_label = str(turn.get("timestamp_label") or "")
+
+            ev = await self._evaluate_interview_turn_strict(
+                session=session,
+                question_text=q_text,
                 transcript=a_text,
                 duration_seconds=dur,
+                hesitation_events=hes_count,
+                pause_duration_seconds=pause_sec,
+                timestamp_label=ts_label,
+                stuck_moments=stuck_moments,
                 preferred_provider=pref_provider,
-                technical_context=f"Live {session.interview_type} interview ({', '.join(session.focus_topics)})",
             )
-            wc = speech_eval["word_count"]
-            has_reasoning = any(
-                kw in a_text.lower()
-                for kw in ["because", "trade-off", "complexity", "latency", "memory", "result", "o(", "accuracy"]
-            )
-            metrics_json = {
-                "measured": {
-                    "word_count": wc,
-                    "duration_seconds": speech_eval["duration_seconds"],
-                    "wpm": speech_eval["wpm"],
-                    "filler_count": speech_eval["filler_count"],
-                    "hesitation_events": speech_eval["hesitation_events"],
-                    "pause_duration_seconds": speech_eval["pause_duration_seconds"],
-                },
-                "estimates": {
-                    "relevance": min(94, max(45, (72 if wc >= 25 else 52) + (14 if has_reasoning else 0))),
-                    "technical_correctness": min(94, max(45, (68 if wc >= 20 else 48) + (16 if has_reasoning else 0))),
-                    "conciseness": 85 if 35 <= wc <= 150 else (64 if wc < 35 else 72),
-                    "grammar": max(45, 92 - len(speech_eval["grammar_feedback"]) * 9),
-                    "vocabulary": min(94, max(48, int(round(speech_eval["vocabulary_diversity"] * 120)))),
-                    "delivery": speech_eval["fluency_score"],
-                },
-            }
-            stronger_alt = (
-                speech_eval["stronger_alternatives"][0]
-                if speech_eval["stronger_alternatives"]
-                else "Lead with your architectural decision, quantify one constraint, and summarize the outcome."
-            )
+            speech_eval = ev["speech_eval"]
             ans = InterviewAnswer(
                 session_id=session.id,
                 question_index=idx,
@@ -911,19 +1074,19 @@ class Phase456Service:
                 is_follow_up=(idx > 1),
                 transcript=a_text,
                 duration_seconds=speech_eval["duration_seconds"],
-                word_count=wc,
+                word_count=speech_eval["word_count"],
                 wpm=speech_eval["wpm"],
                 hesitation_events=speech_eval["hesitation_events"],
                 pause_duration_seconds=speech_eval["pause_duration_seconds"],
                 filler_words=speech_eval["filler_breakdown"],
-                metrics_json=metrics_json,
+                metrics_json=ev["metrics_json"],
                 corrected_answer=speech_eval["corrected_answer"],
-                stronger_alternative=stronger_alt,
-                mistakes=speech_eval["grammar_feedback"],
-                improvements=speech_eval["coaching_tips"],
+                stronger_alternative=ev["what_to_speak"],
+                mistakes=ev["grammar_issues"],
+                improvements=ev["improvements"],
             )
             db.add(ans)
-            for issue in speech_eval["grammar_feedback"][:2]:
+            for issue in ev["grammar_issues"][:2]:
                 record_mistake(
                     db=db,
                     user_id=user.id,
@@ -934,12 +1097,32 @@ class Phase456Service:
                     corrected_text=issue["correction"],
                     explanation=issue.get("explanation", ""),
                 )
+            for ws in ev["word_selection_issues"][:2]:
+                record_mistake(
+                    db=db,
+                    user_id=user.id,
+                    source_module="interview",
+                    category="vocabulary",
+                    prompt_context=q_text[:140],
+                    original_text=ws["weak_phrase"],
+                    corrected_text=ws["suggested_words"],
+                    explanation=ws.get("reason", ""),
+                )
 
         db.commit()
-        return self.finish_interview(db=db, user=user, session_id=session_id)
+        return self.finish_interview(
+            db=db,
+            user=user,
+            session_id=session_id,
+            full_transcript=full_transcript,
+        )
 
     def finish_interview(
-        self, db: Session, user: User, session_id: str
+        self,
+        db: Session,
+        user: User,
+        session_id: str,
+        full_transcript: Optional[List[Dict[str, Any]]] = None,
     ) -> InterviewSessionDetail:
         session = db.scalar(
             select(InterviewSession).where(
@@ -960,18 +1143,22 @@ class Phase456Service:
 
         if answers:
             tech_scores = [
-                a.metrics_json.get("estimates", {}).get("technical_correctness", 60)
+                a.metrics_json.get("estimates", {}).get("technical_correctness", 35)
                 for a in answers
             ]
             comm_scores = [
                 int(
                     round(
                         (
-                            a.metrics_json.get("estimates", {}).get("delivery", 60)
-                            + a.metrics_json.get("estimates", {}).get("conciseness", 60)
-                            + a.metrics_json.get("estimates", {}).get("grammar", 60)
+                            a.metrics_json.get("estimates", {}).get("delivery", 40)
+                            + a.metrics_json.get("estimates", {}).get("conciseness", 40)
+                            + a.metrics_json.get("estimates", {}).get("grammar", 40)
+                            + a.metrics_json.get("estimates", {}).get(
+                                "word_selection",
+                                a.metrics_json.get("estimates", {}).get("vocabulary", 40),
+                            )
                         )
-                        / 3.0
+                        / 4.0
                     )
                 )
                 for a in answers
@@ -990,14 +1177,55 @@ class Phase456Service:
             avg_wpm = 0.0
             total_hesitations = 0
 
+        if overall_score >= 80:
+            hiring_verdict = "Strong Hire"
+        elif overall_score >= 65:
+            hiring_verdict = "Hire"
+        elif overall_score >= 45:
+            hiring_verdict = "Lean No-Hire"
+        else:
+            hiring_verdict = "No-Hire"
+
+        # Build fallback transcript if not provided by live WS
+        transcript_log = full_transcript or []
+        if not transcript_log and answers:
+            for a in answers:
+                ts = a.metrics_json.get("timestamp", f"Turn {a.question_index}")
+                transcript_log.append(
+                    {"speaker": "interviewer", "start_time": ts, "end_time": ts, "text": a.question_text}
+                )
+                transcript_log.append(
+                    {
+                        "speaker": "candidate",
+                        "start_time": ts,
+                        "end_time": ts,
+                        "text": a.transcript,
+                        "stuck_moments": a.metrics_json.get("stuck_moments", []),
+                    }
+                )
+
+        stuck_timeline: List[Dict[str, Any]] = []
+        for a in answers:
+            for m in a.metrics_json.get("stuck_moments", []):
+                stuck_timeline.append(
+                    {
+                        "question_index": a.question_index,
+                        "at": m.get("at", ""),
+                        "pause_sec": m.get("pause_sec", 0),
+                    }
+                )
+
         summary_report = {
             "answers_evaluated": len(answers),
+            "hiring_bar_verdict": hiring_verdict,
             "measured_totals": {
                 "avg_wpm": avg_wpm,
                 "total_fillers": total_fillers,
                 "total_hesitations": total_hesitations,
             },
-            "note": "Overall, technical, and communication scores combine measured delivery metrics with labeled estimate dimensions.",
+            "full_transcript": transcript_log,
+            "stuck_timeline": stuck_timeline,
+            "note": "Strict rubric evaluation combining measured delivery metrics, hesitation timestamps, and AI/rule technical & word-selection grading.",
         }
 
         session.status = "completed"

@@ -31,6 +31,11 @@ router = APIRouter()
 ALLOWED_LIVE_VOICES = {"Aoede", "Kore", "Charon", "Fenrir", "Puck"}
 
 
+def _fmt_ts(seconds: float) -> str:
+    total = max(0, int(round(seconds)))
+    return f"{total // 60:02d}:{total % 60:02d}"
+
+
 @router.post("/start", response_model=InterviewStartResponse, status_code=201)
 async def start_interview(
     payload: InterviewStartRequest,
@@ -100,7 +105,7 @@ async def live_interview_ws(
     token: str = Query(...),
     voice: str = Query(default="Aoede"),
 ) -> None:
-    """Real-time bidirectional voice + webcam video interview bridge using Gemini Live."""
+    """Real-time bidirectional voice + webcam interview bridge with strict cross-questioning & timestamped transcript."""
     await websocket.accept()
     settings = get_settings()
     if not settings.gemini_api_key.strip():
@@ -134,18 +139,19 @@ async def live_interview_ws(
 
         selected_voice = voice if voice in ALLOWED_LIVE_VOICES else "Aoede"
         cefr = user.profile.current_cefr_level if user.profile else "B1"
-        topics_str = ", ".join(session.focus_topics or ["Software Engineering", "AI/ML"])
-        jd_block = f"Job Description / Context: {session.job_description[:900]}\n" if session.job_description else ""
+        topics_str = ", ".join(session.focus_topics or ["C++", "DSA", "OS", "DBMS", "Python", "Machine Learning", "Generative AI"])
+        jd_block = f"Target Job Description / Context: {session.job_description[:900]}\n" if session.job_description else ""
 
         system_text = (
-            "You are Alex Rivera, a sharp, natural, human-sounding interviewer conducting a live 1-on-1 video interview. "
-            f"Interview Mode: {session.interview_type}. Focus Topics: {topics_str}. Candidate English Level: {cefr}.\n"
+            "You are Alex Rivera, a strict FAANG-bar Senior Staff Interviewer conducting a real-time 1-on-1 video interview. "
+            f"Mode: {session.interview_type}. Focus Topics: {topics_str}. Candidate English Level: {cefr}.\n"
             f"{jd_block}"
-            "Rules:\n"
-            "1. Speak naturally in international English—warm, conversational, crisp, never robotic or wordy (1 to 3 sentences per turn).\n"
-            "2. Start by greeting the candidate by first name briefly and asking Question 1.\n"
-            "3. Listen to their answer and cross-question in real time whenever an answer is vague, skips trade-offs/complexity, or lacks concrete metrics.\n"
-            "4. If you see them via camera frames, respond naturally as if in a live video call, without lecturing."
+            "Strict Interview Conduct:\n"
+            "1. Speak crisp, natural international English (1 to 3 sentences per turn). Never sound scripted or overly polite.\n"
+            "2. NEVER give fake praise ('Great answer!' or 'Awesome!') when an answer is vague, short, or textbook-only.\n"
+            "3. Ask hard, realistic industry questions—skip easy definitions and probe trade-offs, memory/time complexity, concurrency locks, database indexing/LSM vs B+ trees, OS page faults, or RAG/KV-cache failure modes (or STAR ownership & measurable impact for Behavioral/HR).\n"
+            "4. Use the 3-to-5 Depth Probe: whenever the candidate gives a surface-level answer or dodges specifics, immediately cross-question in real time ('Hold on—what is the exact complexity or failure case under 10x load?').\n"
+            "5. If the candidate says they don't know, note it neutrally ('Okay, let's move on') and test a different angle."
         )
 
         client = genai.Client(
@@ -164,38 +170,89 @@ async def live_interview_ws(
             output_audio_transcription=types.AudioTranscriptionConfig(),
         )
 
+        call_start = time.monotonic()
         captured_turns: List[Dict[str, Any]] = []
+        full_transcript: List[Dict[str, Any]] = []
         state: Dict[str, Any] = {
-            "current_question": "",
-            "current_answer": "",
-            "answer_started_at": None,
+            "ai_text": "",
+            "ai_start": None,
+            "ai_end": None,
+            "user_text": "",
+            "user_start": None,
+            "user_last_chunk": None,
+            "stuck_moments": [],
+            "last_question_for_turn": "",
         }
         stop_event = asyncio.Event()
 
-        def _flush_turn() -> None:
-            if state["current_answer"].strip():
-                dur = (
-                    max(3.0, time.monotonic() - state["answer_started_at"])
-                    if state["answer_started_at"]
-                    else 12.0
-                )
-                captured_turns.append(
-                    {
-                        "question": state["current_question"].strip() or "Live Interview Question",
-                        "answer": state["current_answer"].strip(),
-                        "duration_seconds": round(dur, 1),
-                    }
-                )
-                state["current_question"] = ""
-                state["current_answer"] = ""
-                state["answer_started_at"] = None
+        def _flush_ai_to_log() -> None:
+            text = state["ai_text"].strip()
+            if not text:
+                return
+            s_sec = state["ai_start"] if state["ai_start"] is not None else 0.0
+            e_sec = state["ai_end"] if state["ai_end"] is not None else s_sec
+            full_transcript.append(
+                {
+                    "speaker": "interviewer",
+                    "start_time": _fmt_ts(s_sec),
+                    "end_time": _fmt_ts(e_sec),
+                    "start_sec": round(s_sec, 1),
+                    "end_sec": round(e_sec, 1),
+                    "text": text,
+                }
+            )
+            state["last_question_for_turn"] = text
+            state["ai_text"] = ""
+            state["ai_start"] = None
+            state["ai_end"] = None
+
+        def _flush_user_turn() -> None:
+            text = state["user_text"].strip()
+            if not text:
+                return
+            s_sec = state["user_start"] if state["user_start"] is not None else 0.0
+            e_sec = state["user_last_chunk"] if state["user_last_chunk"] is not None else s_sec
+            dur = max(2.0, e_sec - s_sec)
+            start_lbl = _fmt_ts(s_sec)
+            end_lbl = _fmt_ts(e_sec)
+            stuck = list(state["stuck_moments"])
+
+            full_transcript.append(
+                {
+                    "speaker": "candidate",
+                    "start_time": start_lbl,
+                    "end_time": end_lbl,
+                    "start_sec": round(s_sec, 1),
+                    "end_sec": round(e_sec, 1),
+                    "text": text,
+                    "stuck_moments": stuck,
+                }
+            )
+            captured_turns.append(
+                {
+                    "question": state["last_question_for_turn"] or "Live Interview Question",
+                    "answer": text,
+                    "duration_seconds": round(dur, 1),
+                    "timestamp_label": f"{start_lbl} → {end_lbl}",
+                    "stuck_moments": stuck,
+                    "hesitation_events": len(stuck),
+                    "pause_duration_seconds": round(sum(m["pause_sec"] for m in stuck), 1),
+                }
+            )
+            state["user_text"] = ""
+            state["user_start"] = None
+            state["user_last_chunk"] = None
+            state["stuck_moments"] = []
 
         async with client.aio.live.connect(model="gemini-3.8-live", config=live_config) as live_session:
             await websocket.send_json(
                 {"type": "ready", "voice": selected_voice, "model": "gemini-3.8-live"}
             )
             await live_session.send_realtime_input(
-                text=f"Greet {user.full_name} briefly and ask your opening {session.interview_type} interview question."
+                text=(
+                    f"Greet {user.full_name} in 1 short sentence and immediately ask a challenging, realistic "
+                    f"{session.interview_type} interview question on {topics_str}."
+                )
             )
 
             async def client_to_gemini() -> None:
@@ -234,21 +291,38 @@ async def live_interview_ws(
                             if not sc:
                                 continue
 
+                            elapsed = time.monotonic() - call_start
+
                             if sc.interrupted:
                                 await websocket.send_json({"type": "interrupted"})
 
                             if sc.input_transcription and sc.input_transcription.text:
+                                _flush_ai_to_log()
                                 chunk = sc.input_transcription.text
-                                if state["answer_started_at"] is None:
-                                    state["answer_started_at"] = time.monotonic()
-                                state["current_answer"] += chunk
+                                if state["user_start"] is None:
+                                    state["user_start"] = elapsed
+                                elif state["user_last_chunk"] is not None:
+                                    gap = elapsed - state["user_last_chunk"]
+                                    if gap >= 1.8:
+                                        state["stuck_moments"].append(
+                                            {"at": _fmt_ts(elapsed), "pause_sec": round(gap, 1)}
+                                        )
+                                state["user_last_chunk"] = elapsed
+                                state["user_text"] += chunk
                                 await websocket.send_json(
-                                    {"type": "user_transcript", "text": chunk}
+                                    {
+                                        "type": "user_transcript",
+                                        "text": chunk,
+                                        "timestamp": _fmt_ts(elapsed),
+                                    }
                                 )
 
                             if sc.model_turn and sc.model_turn.parts:
-                                if state["current_answer"].strip():
-                                    _flush_turn()
+                                if state["user_text"].strip():
+                                    _flush_user_turn()
+                                if state["ai_start"] is None:
+                                    state["ai_start"] = elapsed
+                                state["ai_end"] = elapsed
                                 for part in sc.model_turn.parts:
                                     if part.inline_data and part.inline_data.data:
                                         b64 = base64.b64encode(part.inline_data.data).decode("ascii")
@@ -258,12 +332,20 @@ async def live_interview_ws(
 
                             if sc.output_transcription and sc.output_transcription.text:
                                 chunk = sc.output_transcription.text
-                                state["current_question"] += chunk
+                                if state["ai_start"] is None:
+                                    state["ai_start"] = elapsed
+                                state["ai_end"] = elapsed
+                                state["ai_text"] += chunk
                                 await websocket.send_json(
-                                    {"type": "ai_transcript", "text": chunk}
+                                    {
+                                        "type": "ai_transcript",
+                                        "text": chunk,
+                                        "timestamp": _fmt_ts(elapsed),
+                                    }
                                 )
 
                             if sc.turn_complete:
+                                _flush_ai_to_log()
                                 await websocket.send_json({"type": "turn_complete"})
                 except Exception as exc:
                     if not stop_event.is_set():
@@ -283,13 +365,23 @@ async def live_interview_ws(
                 if not task.done():
                     task.cancel()
 
-        _flush_turn()
+        _flush_ai_to_log()
+        _flush_user_turn()
         if captured_turns:
             await phase456_service.finalize_live_turns(
-                db=db, user=user, session_id=session.id, turns=captured_turns
+                db=db,
+                user=user,
+                session_id=session.id,
+                turns=captured_turns,
+                full_transcript=full_transcript,
             )
         else:
-            phase456_service.finish_interview(db=db, user=user, session_id=session.id)
+            phase456_service.finish_interview(
+                db=db,
+                user=user,
+                session_id=session.id,
+                full_transcript=full_transcript,
+            )
 
         try:
             await websocket.send_json({"type": "finalized", "session_id": session.id})

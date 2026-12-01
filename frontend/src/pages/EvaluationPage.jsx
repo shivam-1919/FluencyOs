@@ -1,11 +1,17 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { ClipboardCheck } from "lucide-react";
+import { AlertTriangle, ClipboardCheck, Clock, MessageSquare, Sparkles } from "lucide-react";
 import { fetchInterviewDetail, fetchInterviewHistory } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import { Badge } from "../components/ui/Badge";
 import { Card, CardHeader } from "../components/ui/Card";
 import { RequireAuthNotice } from "../components/ui/RequireAuthNotice";
+
+function verdictVariant(verdict) {
+  if (verdict === "Strong Hire" || verdict === "Hire") return "success";
+  if (verdict === "Lean No-Hire") return "warning";
+  return "neutral";
+}
 
 export function EvaluationPage() {
   const { isAuthenticated } = useAuth();
@@ -42,18 +48,23 @@ export function EvaluationPage() {
   if (!isAuthenticated) return <RequireAuthNotice title="Interview Evaluation" />;
   if (loading) return <div className="h-72 animate-pulse rounded-2xl bg-[#151E30]" />;
 
+  const report = selected?.summary_report || {};
+  const fullTranscript = report.full_transcript || [];
+  const measuredTotals = report.measured_totals || {};
+  const hiringVerdict = report.hiring_bar_verdict || "Unrated";
+
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <Card className="lg:col-span-1">
           <CardHeader
             title="Interview History"
-            subtitle="Saved evaluations"
+            subtitle="Strict rubric evaluations"
             badge={<ClipboardCheck className="h-4 w-4 text-[#60A5FA]" aria-hidden="true" />}
           />
           {history.length === 0 ? (
             <p className="text-xs text-[#94A3B8]">
-              No completed interviews yet. Run one in AI Interview Studio.
+              No completed interviews yet. Join a Live Video Call in AI Interview Studio.
             </p>
           ) : (
             <div className="space-y-2">
@@ -71,7 +82,15 @@ export function EvaluationPage() {
                   <div className="font-semibold text-[#F8FAFC]">{item.title}</div>
                   <div className="mt-1 flex items-center justify-between text-[#94A3B8]">
                     <span>{item.interview_type}</span>
-                    <span className="font-semibold text-[#4ADE80]">
+                    <span
+                      className={`font-semibold ${
+                        (item.overall_score ?? 0) >= 65
+                          ? "text-[#4ADE80]"
+                          : (item.overall_score ?? 0) >= 45
+                          ? "text-[#FBBF24]"
+                          : "text-rose-400"
+                      }`}
+                    >
                       {item.overall_score !== null ? `${item.overall_score}/100` : item.status}
                     </span>
                   </div>
@@ -81,104 +100,239 @@ export function EvaluationPage() {
           )}
         </Card>
 
-        <Card className="lg:col-span-2">
+        <div className="space-y-6 lg:col-span-2">
           {!selected ? (
-            <CardHeader title="Select an Interview" subtitle="Detailed per-answer breakdown will appear here" />
-          ) : (
-            <div className="space-y-5">
+            <Card>
               <CardHeader
-                title={selected.title}
-                subtitle={`${selected.interview_type} · ${selected.answers?.length || 0} evaluated answer(s)`}
-                badge={
-                  <Badge variant={selected.overall_score !== null ? "success" : "blue"}>
-                    Overall {selected.overall_score ?? "—"}
-                  </Badge>
-                }
+                title="Select an Interview"
+                subtitle="Full timestamped transcript and per-turn evaluation will appear here"
               />
+            </Card>
+          ) : (
+            <>
+              <Card>
+                <CardHeader
+                  title={selected.title}
+                  subtitle={`${selected.interview_type} · ${selected.answers?.length || 0} evaluated answer(s)`}
+                  badge={<Badge variant={verdictVariant(hiringVerdict)}>Verdict: {hiringVerdict}</Badge>}
+                />
 
-              <div className="grid grid-cols-3 gap-3">
-                <div className="rounded-xl border border-white/10 bg-[#090D18]/70 p-3">
-                  <div className="text-[11px] text-[#94A3B8]">Overall Score</div>
-                  <div className="font-display text-xl font-bold text-[#4ADE80]">
-                    {selected.overall_score ?? "—"}/100
-                  </div>
-                </div>
-                <div className="rounded-xl border border-white/10 bg-[#090D18]/70 p-3">
-                  <div className="text-[11px] text-[#94A3B8]">Technical [Estimate]</div>
-                  <div className="font-display text-xl font-bold text-[#60A5FA]">
-                    {selected.technical_score ?? "—"}/100
-                  </div>
-                </div>
-                <div className="rounded-xl border border-white/10 bg-[#090D18]/70 p-3">
-                  <div className="text-[11px] text-[#94A3B8]">Communication [Estimate]</div>
-                  <div className="font-display text-xl font-bold text-[#A78BFA]">
-                    {selected.communication_score ?? "—"}/100
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-4">
-                {selected.answers?.map((ans) => {
-                  const est = ans.metrics_json?.estimates || {};
-                  const meas = ans.metrics_json?.measured || {};
-                  return (
-                    <div
-                      key={ans.id}
-                      className="space-y-3 rounded-2xl border border-white/10 bg-[#090D18]/60 p-4 text-xs"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-semibold text-[#60A5FA]">
-                          Q{ans.question_index}: {ans.question_text}
-                        </span>
-                        {ans.is_follow_up && <Badge variant="warning">Challenge Follow-Up</Badge>}
-                      </div>
-
-                      <div className="flex flex-wrap gap-2 text-[11px] text-[#94A3B8]">
-                        <span>Measured: {meas.word_count ?? ans.word_count} words</span>
-                        <span>· {meas.wpm ?? ans.wpm} WPM</span>
-                        <span>· {meas.hesitation_events ?? ans.hesitation_events} hesitations</span>
-                        <span>· {meas.pause_duration_seconds ?? ans.pause_duration_seconds}s pauses</span>
-                        <span>· {meas.filler_count ?? 0} fillers</span>
-                      </div>
-
-                      <div className="flex flex-wrap gap-2">
-                        {Object.entries(est).map(([k, v]) => (
-                          <Badge key={k} variant="purple">
-                            {k.replace("_", " ")} [Est]: {v}%
-                          </Badge>
-                        ))}
-                      </div>
-
-                      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                        <div className="rounded-xl bg-[#151E30]/70 p-3">
-                          <div className="mb-1 font-semibold text-[#94A3B8]">Original Transcript</div>
-                          <p className="text-[#F8FAFC]">{ans.transcript}</p>
-                        </div>
-                        <div className="rounded-xl bg-[#151E30]/70 p-3">
-                          <div className="mb-1 font-semibold text-[#4ADE80]">Corrected Answer</div>
-                          <p className="text-[#F8FAFC]">{ans.corrected_answer}</p>
-                        </div>
-                      </div>
-
-                      <div className="rounded-xl border border-[#60A5FA]/20 bg-[#60A5FA]/5 p-3">
-                        <div className="mb-1 font-semibold text-[#60A5FA]">Stronger Alternative</div>
-                        <p className="text-[#F8FAFC]">{ans.stronger_alternative}</p>
-                      </div>
-
-                      {ans.improvements?.length > 0 && (
-                        <ul className="list-disc pl-4 text-[#94A3B8]">
-                          {ans.improvements.map((imp) => (
-                            <li key={imp}>{imp}</li>
-                          ))}
-                        </ul>
-                      )}
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div className="rounded-xl border border-white/10 bg-[#090D18]/70 p-3">
+                    <div className="text-[11px] text-[#94A3B8]">Overall Score</div>
+                    <div className="font-display text-xl font-bold text-[#60A5FA]">
+                      {selected.overall_score ?? "—"}/100
                     </div>
-                  );
-                })}
-              </div>
-            </div>
+                  </div>
+                  <div className="rounded-xl border border-white/10 bg-[#090D18]/70 p-3">
+                    <div className="text-[11px] text-[#94A3B8]">Technical [Est]</div>
+                    <div className="font-display text-xl font-bold text-[#A78BFA]">
+                      {selected.technical_score ?? "—"}/100
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-white/10 bg-[#090D18]/70 p-3">
+                    <div className="text-[11px] text-[#94A3B8]">Communication [Est]</div>
+                    <div className="font-display text-xl font-bold text-[#4ADE80]">
+                      {selected.communication_score ?? "—"}/100
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-white/10 bg-[#090D18]/70 p-3">
+                    <div className="text-[11px] text-[#94A3B8]">Times Stuck / Fillers</div>
+                    <div className="font-display text-xl font-bold text-[#FBBF24]">
+                      {measuredTotals.total_hesitations ?? 0} / {measuredTotals.total_fillers ?? 0}
+                    </div>
+                  </div>
+                </div>
+              </Card>
+
+              {/* Full Timestamped Session Transcript */}
+              {fullTranscript.length > 0 && (
+                <Card>
+                  <CardHeader
+                    title="Full Timestamped Session Transcript"
+                    subtitle="Every interviewer question, your spoken answer, and exact timestamps where you paused/got stuck"
+                    badge={<MessageSquare className="h-4 w-4 text-[#60A5FA]" aria-hidden="true" />}
+                  />
+                  <div className="max-h-96 space-y-2.5 overflow-y-auto pr-1 text-xs">
+                    {fullTranscript.map((entry, idx) => {
+                      const isCandidate = entry.speaker === "candidate";
+                      return (
+                        <div
+                          key={idx}
+                          className={`rounded-xl border p-3 ${
+                            isCandidate
+                              ? "border-[#60A5FA]/25 bg-[#60A5FA]/[0.06]"
+                              : "border-white/10 bg-[#090D18]/60"
+                          }`}
+                        >
+                          <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                            <span
+                              className={`font-semibold ${
+                                isCandidate ? "text-[#60A5FA]" : "text-[#A78BFA]"
+                              }`}
+                            >
+                              {isCandidate ? "You (Candidate)" : "Alex Rivera (Interviewer)"}
+                            </span>
+                            <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[#94A3B8]">
+                              <Clock className="h-3 w-3" aria-hidden="true" />
+                              {entry.start_time}
+                              {entry.end_time && entry.end_time !== entry.start_time
+                                ? ` → ${entry.end_time}`
+                                : ""}
+                            </span>
+                          </div>
+                          <p className="leading-relaxed text-[#F8FAFC]">{entry.text}</p>
+                          {entry.stuck_moments?.length > 0 && (
+                            <div className="mt-2 flex flex-wrap gap-1.5">
+                              {entry.stuck_moments.map((st, sIdx) => (
+                                <Badge key={sIdx} variant="warning">
+                                  Stuck {st.pause_sec}s @ {st.at}
+                                </Badge>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </Card>
+              )}
+
+              {/* Answer-by-Answer Deep Feedback */}
+              <Card>
+                <CardHeader
+                  title="Answer-by-Answer Critique & What You Should Have Spoken"
+                  subtitle="Exact deductions, wrong word choices, timestamps, and model spoken responses"
+                />
+                <div className="space-y-5">
+                  {selected.answers?.map((ans) => {
+                    const est = ans.metrics_json?.estimates || {};
+                    const meas = ans.metrics_json?.measured || {};
+                    const stuck = ans.metrics_json?.stuck_moments || [];
+                    const wsIssues = ans.metrics_json?.word_selection_issues || [];
+                    const tsLabel = ans.metrics_json?.timestamp || `Q${ans.question_index}`;
+                    const verdict = ans.metrics_json?.verdict || "";
+                    const whyScore = ans.metrics_json?.why_this_score || "";
+                    const fillerEntries = Object.entries(ans.filler_words || {});
+
+                    return (
+                      <div
+                        key={ans.id}
+                        className="space-y-3 rounded-2xl border border-white/10 bg-[#090D18]/70 p-4 text-xs"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Badge variant="blue">{tsLabel}</Badge>
+                              {verdict && <Badge variant={verdictVariant(verdict)}>{verdict}</Badge>}
+                              {ans.is_follow_up && <Badge variant="warning">Cross-Question</Badge>}
+                            </div>
+                            <div className="font-semibold text-[#F8FAFC]">
+                              Q{ans.question_index}: {ans.question_text}
+                            </div>
+                          </div>
+                        </div>
+
+                        {whyScore && (
+                          <div className="flex items-start gap-2 rounded-xl border border-[#FBBF24]/25 bg-[#FBBF24]/5 p-2.5 text-[#FBBF24]">
+                            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                            <span>
+                              <strong>Evaluator Note:</strong> {whyScore}
+                            </span>
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap gap-2 text-[11px] text-[#94A3B8]">
+                          <span>Measured: {meas.word_count ?? ans.word_count} words</span>
+                          <span>· {meas.wpm ?? ans.wpm} WPM</span>
+                          <span>· {meas.hesitation_events ?? ans.hesitation_events} stuck pauses</span>
+                          <span>· {meas.pause_duration_seconds ?? ans.pause_duration_seconds}s pause time</span>
+                          {fillerEntries.length > 0 && (
+                            <span className="text-[#FBBF24]">
+                              · Fillers: {fillerEntries.map(([k, v]) => `${k} (x${v})`).join(", ")}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap gap-1.5">
+                          {Object.entries(est).map(([k, v]) => (
+                            <Badge key={k} variant="purple">
+                              {k.replace("_", " ")} [Est]: {v}%
+                            </Badge>
+                          ))}
+                        </div>
+
+                        {stuck.length > 0 && (
+                          <div className="rounded-xl border border-[#FBBF24]/25 bg-[#FBBF24]/5 p-2.5">
+                            <span className="font-semibold text-[#FBBF24]">Where You Got Stuck: </span>
+                            {stuck.map((s, i) => (
+                              <span key={i} className="mr-2 text-[#F8FAFC]">
+                                {s.at} ({s.pause_sec}s pause)
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                          <div className="rounded-xl border border-white/10 bg-[#151E30]/70 p-3">
+                            <div className="mb-1 font-semibold text-[#94A3B8]">What You Actually Said</div>
+                            <p className="leading-relaxed text-[#F8FAFC]">{ans.transcript}</p>
+                          </div>
+                          <div className="rounded-xl border border-[#4ADE80]/30 bg-[#4ADE80]/5 p-3">
+                            <div className="mb-1 flex items-center gap-1.5 font-semibold text-[#4ADE80]">
+                              <Sparkles className="h-3.5 w-3.5" />
+                              What You Should Have Spoken
+                            </div>
+                            <p className="leading-relaxed text-[#F8FAFC]">{ans.stronger_alternative}</p>
+                          </div>
+                        </div>
+
+                        {wsIssues.length > 0 && (
+                          <div className="space-y-1.5 rounded-xl border border-[#60A5FA]/25 bg-[#60A5FA]/5 p-3">
+                            <div className="font-semibold text-[#60A5FA]">Wrong / Weak Word Selection</div>
+                            {wsIssues.map((ws, i) => (
+                              <div key={i}>
+                                <span className="text-[#FBBF24] line-through">{ws.weak_phrase}</span>{" "}
+                                <span className="text-[#4ADE80]">→ {ws.suggested_words}</span>
+                                <span className="ml-1 text-[#94A3B8]">({ws.reason})</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {ans.mistakes?.length > 0 && (
+                          <div className="space-y-1.5 rounded-xl border border-[#FBBF24]/25 bg-[#FBBF24]/5 p-3">
+                            <div className="font-semibold text-[#FBBF24]">Grammar Fixes</div>
+                            {ans.mistakes.map((m, i) => (
+                              <div key={i}>
+                                <span className="text-[#FBBF24] line-through">{m.original}</span>{" "}
+                                <span className="text-[#4ADE80]">→ {m.correction}</span>
+                                {m.explanation && (
+                                  <span className="ml-1 text-[#94A3B8]">({m.explanation})</span>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {ans.improvements?.length > 0 && (
+                          <div>
+                            <div className="mb-1 font-semibold text-[#A78BFA]">How to Improve Next Time</div>
+                            <ul className="list-disc space-y-1 pl-4 text-[#94A3B8]">
+                              {ans.improvements.map((imp) => (
+                                <li key={imp}>{imp}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </Card>
+            </>
           )}
-        </Card>
+        </div>
       </div>
     </div>
   );

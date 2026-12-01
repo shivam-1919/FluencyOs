@@ -214,6 +214,13 @@ class FluencyOSEndToEndTests(unittest.TestCase):
         fin = self.client.post(f"/api/v1/interview/{iv_id}/finish", headers=headers)
         self.assertEqual(fin.status_code, 200)
         self.assertIsNotNone(fin.json()["overall_score"])
+        # Strict evaluator must NOT inflate a 5-word answer ("I used vectors in C++.")
+        self.assertLess(fin.json()["overall_score"], 50)
+        self.assertIn(
+            fin.json()["summary_report"]["hiring_bar_verdict"],
+            ["No-Hire", "Lean No-Hire"],
+        )
+        self.assertGreaterEqual(len(fin.json()["summary_report"]["full_transcript"]), 2)
 
         # 10. Adaptive Learning Engine (targets hesitations & mistakes in next-day tasks)
         adap = self.client.post("/api/v1/adaptive/generate-plan", headers=headers)
