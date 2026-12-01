@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   AlertCircle,
-  Briefcase,
   Camera,
   CameraOff,
+  Eye,
   Maximize2,
   MessageSquareText,
   Mic,
@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { getStoredToken, startInterviewSession } from "../api/client";
 import { useAuth } from "../context/AuthContext";
+import { FaceEyeContactTracker } from "../utils/faceTracker";
 import {
   downsampleTo16kPcmBase64,
   getWebSocketBaseUrl,
@@ -74,6 +75,15 @@ export function InterviewStudioPage() {
   const [transcriptFeed, setTranscriptFeed] = useState([]);
   const [isAiSpeaking, setIsAiSpeaking] = useState(false);
   const [aiVolume, setAiVolume] = useState(0);
+  const [eyeTrackingEnabled, setEyeTrackingEnabled] = useState(true);
+  const [faceStats, setFaceStats] = useState({
+    status: "idle",
+    lookingAtCamera: true,
+    eyeContactPct: 0,
+    facePresentPct: 0,
+    headStabilityPct: 100,
+    gazeHint: "Initializing eye-contact tracker...",
+  });
   const [error, setError] = useState("");
 
   // Refs for streaming hardware & sockets
@@ -84,11 +94,14 @@ export function InterviewStudioPage() {
   const micCtxRef = useRef(null);
   const processorRef = useRef(null);
   const playerRef = useRef(null);
+  const faceTrackerRef = useRef(null);
+  const faceIntervalRef = useRef(null);
   const frameIntervalRef = useRef(null);
   const callTimerRef = useRef(null);
   const animRef = useRef(null);
   const micMutedRef = useRef(false);
   const camEnabledRef = useRef(true);
+  const eyeTrackingRef = useRef(true);
 
   useEffect(() => {
     micMutedRef.current = micMuted;
@@ -97,6 +110,10 @@ export function InterviewStudioPage() {
   useEffect(() => {
     camEnabledRef.current = camEnabled;
   }, [camEnabled]);
+
+  useEffect(() => {
+    eyeTrackingRef.current = eyeTrackingEnabled;
+  }, [eyeTrackingEnabled]);
 
   useEffect(() => {
     const onFsChange = () => {
@@ -112,7 +129,12 @@ export function InterviewStudioPage() {
   function cleanupMediaAndSocket() {
     if (animRef.current) cancelAnimationFrame(animRef.current);
     if (frameIntervalRef.current) clearInterval(frameIntervalRef.current);
+    if (faceIntervalRef.current) clearInterval(faceIntervalRef.current);
     if (callTimerRef.current) clearInterval(callTimerRef.current);
+    if (faceTrackerRef.current) {
+      faceTrackerRef.current.close();
+      faceTrackerRef.current = null;
+    }
     if (processorRef.current) {
       try {
         processorRef.current.disconnect();
@@ -281,6 +303,58 @@ export function InterviewStudioPage() {
         callTimerRef.current = setInterval(() => {
           setCallSeconds((prev) => prev + 1);
         }, 1000);
+
+        // Start free client-side MediaPipe Face & Eye-Contact tracking (~8 FPS)
+        if (eyeTrackingRef.current) {
+          const tracker = new FaceEyeContactTracker();
+          faceTrackerRef.current = tracker;
+          setFaceStats((prev) => ({
+            ...prev,
+            status: "loading",
+            gazeHint: "Loading eye-contact tracker...",
+          }));
+          tracker.init().then((ok) => {
+            if (!ok) {
+              setFaceStats((prev) => ({
+                ...prev,
+                status: "unavailable",
+                gazeHint: "Eye-contact tracker unavailable offline",
+              }));
+              return;
+            }
+            setFaceStats((prev) => ({ ...prev, status: "active" }));
+            let tickCounter = 0;
+            faceIntervalRef.current = setInterval(() => {
+              if (!camEnabledRef.current || !eyeTrackingRef.current || !userVideoRef.current) {
+                return;
+              }
+              const metrics = tracker.analyzeFrame(userVideoRef.current, performance.now());
+              if (!metrics) return;
+              setFaceStats({
+                status: "active",
+                lookingAtCamera: metrics.lookingAtCamera,
+                eyeContactPct: metrics.eyeContactPct,
+                facePresentPct: metrics.facePresentPct,
+                headStabilityPct: metrics.headStabilityPct,
+                gazeHint: metrics.gazeHint,
+              });
+              tickCounter += 1;
+              if (tickCounter % 12 === 0 && ws.readyState === WebSocket.OPEN) {
+                ws.send(
+                  JSON.stringify({
+                    type: "vision_metrics",
+                    looking_at_camera: metrics.lookingAtCamera,
+                    face_present: metrics.facePresent,
+                    eye_contact_pct: metrics.eyeContactPct,
+                    face_present_pct: metrics.facePresentPct,
+                    head_stability_pct: metrics.headStabilityPct,
+                    gaze_hint: metrics.gazeHint,
+                  })
+                );
+              }
+            }, 125);
+          });
+        }
       };
 
       let aiCurrentTurn = "";
@@ -359,8 +433,9 @@ export function InterviewStudioPage() {
 
   function handleEndCall() {
     setFinalizing(true);
+    const visionSummary = faceTrackerRef.current ? faceTrackerRef.current.getSummary() : null;
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: "end" }));
+      wsRef.current.send(JSON.stringify({ type: "end", vision_summary: visionSummary }));
     } else {
       cleanupMediaAndSocket();
       if (document.fullscreenElement) {
@@ -395,6 +470,12 @@ export function InterviewStudioPage() {
             </span>
           </div>
           <div className="flex items-center gap-3">
+            {camEnabled && faceStats.status === "active" && (
+              <Badge variant={faceStats.lookingAtCamera ? "success" : "warning"}>
+                <Eye className="h-3 w-3" aria-hidden="true" />
+                Eye Contact {faceStats.eyeContactPct}%
+              </Badge>
+            )}
             <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#151E30] px-3 py-1 text-xs font-mono text-[#4ADE80]">
               <span className="h-2 w-2 animate-pulse rounded-full bg-[#4ADE80]" />
               {mins}:{secs}
@@ -474,6 +555,21 @@ export function InterviewStudioPage() {
                   {micMuted ? "Muted" : "Live"}
                 </span>
               </div>
+              {camEnabled && eyeTrackingEnabled && faceStats.status !== "idle" && (
+                <div
+                  className={`border-t border-white/10 px-2.5 py-1 text-[10px] font-medium ${
+                    faceStats.status === "active"
+                      ? faceStats.lookingAtCamera
+                        ? "bg-[#4ADE80]/10 text-[#4ADE80]"
+                        : "bg-[#FBBF24]/15 text-[#FBBF24]"
+                      : "bg-[#090D18] text-[#94A3B8]"
+                  }`}
+                >
+                  {faceStats.status === "active"
+                    ? `${faceStats.eyeContactPct}% · ${faceStats.gazeHint}`
+                    : faceStats.gazeHint}
+                </div>
+              )}
             </div>
           </div>
 

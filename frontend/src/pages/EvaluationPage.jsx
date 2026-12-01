@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { AlertTriangle, ClipboardCheck, Clock, MessageSquare, Sparkles } from "lucide-react";
+import { AlertTriangle, ClipboardCheck, Clock, Eye, MessageSquare, Sparkles } from "lucide-react";
 import { fetchInterviewDetail, fetchInterviewHistory } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import { Badge } from "../components/ui/Badge";
@@ -52,6 +52,8 @@ export function EvaluationPage() {
   const fullTranscript = report.full_transcript || [];
   const measuredTotals = report.measured_totals || {};
   const hiringVerdict = report.hiring_bar_verdict || "Unrated";
+  const visionSummary = report.vision_summary || null;
+  const lookAwayTimeline = report.look_away_timeline || [];
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
@@ -144,6 +146,73 @@ export function EvaluationPage() {
                   </div>
                 </div>
               </Card>
+
+              {/* Camera Presence & Eye-Contact Report */}
+              {(visionSummary || lookAwayTimeline.length > 0) && (
+                <Card>
+                  <CardHeader
+                    title="Camera Presence & Eye-Contact Report"
+                    subtitle="Client-side MediaPipe Face Landmarker measurements captured during the live video call"
+                    badge={<Eye className="h-4 w-4 text-[#4ADE80]" aria-hidden="true" />}
+                  />
+                  {visionSummary && (
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                      <div className="rounded-xl border border-white/10 bg-[#090D18]/70 p-3">
+                        <div className="text-[11px] text-[#94A3B8]">Eye Contact [Est]</div>
+                        <div
+                          className={`font-display text-xl font-bold ${
+                            (visionSummary.eye_contact_pct ?? 0) >= 70
+                              ? "text-[#4ADE80]"
+                              : (visionSummary.eye_contact_pct ?? 0) >= 45
+                              ? "text-[#FBBF24]"
+                              : "text-rose-400"
+                          }`}
+                        >
+                          {visionSummary.eye_contact_pct ?? 0}%
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-white/10 bg-[#090D18]/70 p-3">
+                        <div className="text-[11px] text-[#94A3B8]">Face in Frame</div>
+                        <div className="font-display text-xl font-bold text-[#60A5FA]">
+                          {visionSummary.face_present_pct ?? 0}%
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-white/10 bg-[#090D18]/70 p-3">
+                        <div className="text-[11px] text-[#94A3B8]">Head Stability</div>
+                        <div className="font-display text-xl font-bold text-[#A78BFA]">
+                          {visionSummary.head_stability_pct ?? 0}%
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-white/10 bg-[#090D18]/70 p-3">
+                        <div className="text-[11px] text-[#94A3B8]">Frames Analyzed</div>
+                        <div className="font-display text-xl font-bold text-[#F8FAFC]">
+                          {visionSummary.frames_analyzed ?? "—"}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {lookAwayTimeline.length > 0 && (
+                    <div className="mt-4 space-y-2">
+                      <div className="text-xs font-semibold text-[#94A3B8]">
+                        Look-Away / Off-Camera Timestamps ({lookAwayTimeline.length})
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {lookAwayTimeline.map((item, idx) => (
+                          <span
+                            key={idx}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/25 bg-amber-400/10 px-2.5 py-1 text-[11px] text-amber-300"
+                          >
+                            <Clock className="h-3 w-3" aria-hidden="true" />
+                            <span className="font-mono font-semibold">{item.at || "—"}</span>
+                            <span className="text-amber-200/90">{item.hint || "Looked away"}</span>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </Card>
+              )}
 
               {/* Full Timestamped Session Transcript */}
               {fullTranscript.length > 0 && (

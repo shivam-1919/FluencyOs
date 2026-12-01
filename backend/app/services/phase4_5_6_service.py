@@ -1029,6 +1029,8 @@ class Phase456Service:
         session_id: str,
         turns: List[Dict[str, Any]],
         full_transcript: Optional[List[Dict[str, Any]]] = None,
+        vision_summary: Optional[Dict[str, Any]] = None,
+        look_away_timeline: Optional[List[Dict[str, Any]]] = None,
     ) -> InterviewSessionDetail:
         """Evaluate and save all captured Q&A turns from a real-time Gemini Live video call."""
         session = db.scalar(
@@ -1115,6 +1117,8 @@ class Phase456Service:
             user=user,
             session_id=session_id,
             full_transcript=full_transcript,
+            vision_summary=vision_summary,
+            look_away_timeline=look_away_timeline,
         )
 
     def finish_interview(
@@ -1123,6 +1127,8 @@ class Phase456Service:
         user: User,
         session_id: str,
         full_transcript: Optional[List[Dict[str, Any]]] = None,
+        vision_summary: Optional[Dict[str, Any]] = None,
+        look_away_timeline: Optional[List[Dict[str, Any]]] = None,
     ) -> InterviewSessionDetail:
         session = db.scalar(
             select(InterviewSession).where(
@@ -1225,7 +1231,9 @@ class Phase456Service:
             },
             "full_transcript": transcript_log,
             "stuck_timeline": stuck_timeline,
-            "note": "Strict rubric evaluation combining measured delivery metrics, hesitation timestamps, and AI/rule technical & word-selection grading.",
+            "vision_summary": vision_summary,
+            "look_away_timeline": look_away_timeline or [],
+            "note": "Strict rubric evaluation combining measured delivery metrics, hesitation timestamps, camera eye-contact presence, and AI/rule technical & word-selection grading.",
         }
 
         session.status = "completed"

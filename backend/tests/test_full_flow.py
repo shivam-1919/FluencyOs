@@ -311,6 +311,65 @@ class FluencyOSEndToEndTests(unittest.TestCase):
             msg = ws.receive_json()
             self.assertEqual(msg["type"], "error")
 
+        # 16. Verify finalize_live_turns persists MediaPipe vision_summary & look_away_timeline
+        import asyncio
+        from sqlalchemy import select
+        from app.models.user import User
+        from app.services.phase4_5_6_service import phase456_service
+
+        live_start = self.client.post(
+            "/api/v1/interview/start",
+            headers=headers,
+            json={
+                "interview_type": "Technical",
+                "title": "Live Vision Test",
+                "job_description": "Optimize low-latency backend services.",
+                "focus_topics": ["Redis", "Latency"],
+            },
+        )
+        self.assertEqual(live_start.status_code, 201)
+        live_iv_id = live_start.json()["session_id"]
+
+        vision_summary_payload = {
+            "frames_analyzed": 120,
+            "eye_contact_pct": 82.5,
+            "face_present_pct": 98.0,
+            "head_stability_pct": 91.2,
+        }
+        look_away_payload = [
+            {"at": "00:18", "hint": "Turned head right", "face_present": True}
+        ]
+        with self.TestSessionLocal() as db:
+            user = db.scalar(select(User))
+            asyncio.run(
+                phase456_service.finalize_live_turns(
+                    db=db,
+                    user=user,
+                    session_id=live_iv_id,
+                    turns=[
+                        {
+                            "question": "Explain how you tuned Redis latency.",
+                            "answer": "I profiled hot keys and added local in-memory caching to reduce P99 latency by forty percent.",
+                            "duration_seconds": 9.0,
+                            "timestamp_label": "00:05",
+                            "stuck_moments": [],
+                        }
+                    ],
+                    full_transcript=[
+                        {"speaker": "interviewer", "start_time": "00:01", "end_time": "00:04", "text": "Explain how you tuned Redis latency."},
+                        {"speaker": "candidate", "start_time": "00:05", "end_time": "00:14", "text": "I profiled hot keys and added local in-memory caching to reduce P99 latency by forty percent."},
+                    ],
+                    vision_summary=vision_summary_payload,
+                    look_away_timeline=look_away_payload,
+                )
+            )
+
+        live_detail = self.client.get(f"/api/v1/interview/{live_iv_id}", headers=headers)
+        self.assertEqual(live_detail.status_code, 200)
+        summary_report = live_detail.json()["summary_report"]
+        self.assertEqual(summary_report["vision_summary"], vision_summary_payload)
+        self.assertEqual(summary_report["look_away_timeline"], look_away_payload)
+
 
 if __name__ == "__main__":
     unittest.main()

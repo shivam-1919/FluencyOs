@@ -173,6 +173,8 @@ async def live_interview_ws(
         call_start = time.monotonic()
         captured_turns: List[Dict[str, Any]] = []
         full_transcript: List[Dict[str, Any]] = []
+        look_away_moments: List[Dict[str, Any]] = []
+        latest_vision_summary: Dict[str, Any] = {}
         state: Dict[str, Any] = {
             "ai_text": "",
             "ai_start": None,
@@ -182,6 +184,7 @@ async def live_interview_ws(
             "user_last_chunk": None,
             "stuck_moments": [],
             "last_question_for_turn": "",
+            "last_look_away_at": -999.0,
         }
         stop_event = asyncio.Event()
 
@@ -273,7 +276,30 @@ async def live_interview_ws(
                             )
                         elif mtype == "text" and msg.get("text"):
                             await live_session.send_realtime_input(text=str(msg["text"]))
+                        elif mtype == "vision_metrics":
+                            elapsed = time.monotonic() - call_start
+                            latest_vision_summary.update(
+                                {
+                                    "eye_contact_pct": msg.get("eye_contact_pct", 0.0),
+                                    "face_present_pct": msg.get("face_present_pct", 0.0),
+                                    "head_stability_pct": msg.get("head_stability_pct", 0.0),
+                                }
+                            )
+                            if (not msg.get("looking_at_camera", True)) and (
+                                elapsed - state["last_look_away_at"] >= 5.0
+                            ):
+                                state["last_look_away_at"] = elapsed
+                                look_away_moments.append(
+                                    {
+                                        "at": _fmt_ts(elapsed),
+                                        "hint": str(msg.get("gaze_hint") or "Looked away from camera"),
+                                        "face_present": bool(msg.get("face_present", True)),
+                                    }
+                                )
                         elif mtype == "end":
+                            if isinstance(msg.get("vision_summary"), dict):
+                                latest_vision_summary.clear()
+                                latest_vision_summary.update(msg["vision_summary"])
                             stop_event.set()
                             break
                 except WebSocketDisconnect:
@@ -367,6 +393,7 @@ async def live_interview_ws(
 
         _flush_ai_to_log()
         _flush_user_turn()
+        vision_payload = latest_vision_summary if latest_vision_summary else None
         if captured_turns:
             await phase456_service.finalize_live_turns(
                 db=db,
@@ -374,6 +401,8 @@ async def live_interview_ws(
                 session_id=session.id,
                 turns=captured_turns,
                 full_transcript=full_transcript,
+                vision_summary=vision_payload,
+                look_away_timeline=look_away_moments,
             )
         else:
             phase456_service.finish_interview(
@@ -381,6 +410,8 @@ async def live_interview_ws(
                 user=user,
                 session_id=session.id,
                 full_transcript=full_transcript,
+                vision_summary=vision_payload,
+                look_away_timeline=look_away_moments,
             )
 
         try:
