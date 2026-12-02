@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ExternalLink, PlaySquare, Volume2 } from "lucide-react";
+import { ExternalLink, Link2, PlaySquare, Volume2 } from "lucide-react";
 import { fetchVideos, submitVideoPractice } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import { speakText } from "../utils/speech";
@@ -8,10 +8,32 @@ import { Card, CardHeader } from "../components/ui/Card";
 import { RequireAuthNotice } from "../components/ui/RequireAuthNotice";
 import { VoiceRecorderBox } from "../components/speech/VoiceRecorderBox";
 
+function extractYoutubeId(rawUrl) {
+  const trimmed = (rawUrl || "").trim();
+  if (!trimmed) return "";
+  try {
+    const u = new URL(trimmed);
+    if (u.hostname.includes("youtu.be")) {
+      return u.pathname.replace("/", "").slice(0, 11);
+    }
+    const vParam = u.searchParams.get("v");
+    if (vParam) return vParam.slice(0, 11);
+    const parts = u.pathname.split("/").filter(Boolean);
+    const idx = parts.findIndex((p) => p === "embed" || p === "shorts" || p === "live");
+    if (idx !== -1 && parts[idx + 1]) return parts[idx + 1].slice(0, 11);
+  } catch {
+    const match = trimmed.match(/([a-zA-Z0-9_-]{11})/);
+    return match ? match[1] : "";
+  }
+  return "";
+}
+
 export function VideosPage() {
   const { isAuthenticated } = useAuth();
   const [videos, setVideos] = useState([]);
   const [formatFilter, setFormatFilter] = useState("All");
+  const [customUrl, setCustomUrl] = useState("");
+  const [urlError, setUrlError] = useState("");
   const [selected, setSelected] = useState(null);
   const [showTranscript, setShowTranscript] = useState(true);
   const [answers, setAnswers] = useState({});
@@ -47,19 +69,71 @@ export function VideosPage() {
     }
   }
 
+  function handleLoadCustomVideo(e) {
+    e.preventDefault();
+    setUrlError("");
+    const vid = extractYoutubeId(customUrl);
+    if (!vid) {
+      setUrlError("Paste a valid YouTube link (e.g. youtube.com/watch?v=... or youtu.be/...).");
+      return;
+    }
+    const customItem = {
+      id: `custom-${vid}`,
+      title: "Custom YouTube Clip Practice",
+      speaker: "Your Selected Video",
+      category: "Custom Shadowing & Spoken Summary",
+      format_tag: "Custom",
+      is_daily_pick: false,
+      duration_label: "Custom",
+      embed_url: `https://www.youtube-nocookie.com/embed/${vid}`,
+      watch_url: `https://www.youtube.com/watch?v=${vid}`,
+      transcript_excerpt:
+        "Watch or open the video in YouTube, then speak a crisp 30–60 second summary covering the main argument, vocabulary, and key takeaway.",
+      vocabulary: [],
+      questions: [],
+    };
+    setSelected(customItem);
+    setAnswers({});
+    setSummaryTranscript("");
+    setResult(null);
+  }
+
   if (!isAuthenticated) return <RequireAuthNotice title="Video Learning" />;
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
+      {/* Custom Any-YouTube Practice Bar */}
+      <Card>
+        <form onSubmit={handleLoadCustomVideo} className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+          <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-violet-400/25 bg-[#09071A] px-3 py-2">
+            <Link2 className="h-4 w-4 shrink-0 text-cyan-300" aria-hidden="true" />
+            <input
+              type="text"
+              value={customUrl}
+              onChange={(e) => setCustomUrl(e.target.value)}
+              placeholder="Paste ANY YouTube URL (TED Talk, Podcast, Tech Talk) to practice speaking summary..."
+              className="w-full bg-transparent text-xs text-[#F8FAFC] placeholder-[#94A3B8] focus:outline-none sm:text-sm"
+            />
+          </div>
+          <button
+            type="submit"
+            className="min-h-[42px] shrink-0 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#22D3EE] px-4 py-2 text-xs font-semibold text-white"
+          >
+            Load Video
+          </button>
+        </form>
+        {urlError && <p className="mt-2 text-xs text-amber-300">{urlError}</p>}
+      </Card>
+
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <Card className="lg:col-span-1">
           <CardHeader
-            title="Daily Video Clips"
-            subtitle="Podcasts, movies, series, TED & AI talks"
+            title="Video Library"
+            subtitle="Podcasts, movies, series, TED, System Design & AI talks"
             badge={<PlaySquare className="h-4 w-4 text-[#60A5FA]" aria-hidden="true" />}
           />
           <div className="mb-3 flex flex-wrap gap-1.5">
-            {["All", "Podcast", "Movie Clip", "Web-Series", "TED Talk", "Tech & AI"].map((fmt) => (
+            {["All", "TED Talk", "Podcast", "Movie Clip", "Web-Series", "Communication Talk", "Tech & AI"].map((fmt) => (
               <button
                 key={fmt}
                 type="button"
@@ -129,8 +203,9 @@ export function VideosPage() {
                 <iframe
                   title={selected.title}
                   src={selected.embed_url}
+                  referrerPolicy="strict-origin-when-cross-origin"
                   className="aspect-video w-full"
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                   allowFullScreen
                 />
               </div>
@@ -155,30 +230,32 @@ export function VideosPage() {
                 )}
               </div>
 
-              <div>
-                <div className="mb-2 text-xs font-semibold text-[#94A3B8] uppercase">
-                  Extracted Vocabulary
-                </div>
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                  {selected.vocabulary.map((item) => (
-                    <div key={item.term} className="rounded-xl border border-white/10 bg-[#090D18]/50 p-3 text-xs">
-                      <div className="flex items-center justify-between">
-                        <span className="font-semibold text-[#60A5FA]">{item.term}</span>
-                        <button
-                          type="button"
-                          onClick={() => speakText(item.term, { rate: 0.9 })}
-                          className="text-[#A78BFA]"
-                          aria-label={`Pronounce ${item.term}`}
-                        >
-                          <Volume2 className="h-3.5 w-3.5" />
-                        </button>
+              {selected.vocabulary?.length > 0 && (
+                <div>
+                  <div className="mb-2 text-xs font-semibold text-[#94A3B8] uppercase">
+                    Extracted Vocabulary
+                  </div>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                    {selected.vocabulary.map((item) => (
+                      <div key={item.term} className="rounded-xl border border-white/10 bg-[#090D18]/50 p-3 text-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold text-[#60A5FA]">{item.term}</span>
+                          <button
+                            type="button"
+                            onClick={() => speakText(item.term, { rate: 0.9 })}
+                            className="text-[#A78BFA]"
+                            aria-label={`Pronounce ${item.term}`}
+                          >
+                            <Volume2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        <p className="mt-1 text-[#F8FAFC]">{item.meaning}</p>
+                        <p className="mt-1 text-[11px] text-[#94A3B8] italic">{item.example}</p>
                       </div>
-                      <p className="mt-1 text-[#F8FAFC]">{item.meaning}</p>
-                      <p className="mt-1 text-[11px] text-[#94A3B8] italic">{item.example}</p>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
 
               <form onSubmit={handleSubmit} className="space-y-4 border-t border-white/10 pt-4">
                 <div className="text-xs font-semibold text-[#F8FAFC]">

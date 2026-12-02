@@ -230,9 +230,22 @@ class FluencyOSEndToEndTests(unittest.TestCase):
         # 11. Video Learning (podcasts, movie clips, web-series, TED & AI talks)
         vids = self.client.get("/api/v1/videos", headers=headers)
         self.assertEqual(vids.status_code, 200)
+        self.assertGreaterEqual(len(vids.json()), 10)
         formats = {v["format_tag"] for v in vids.json()}
         self.assertTrue({"Podcast", "Movie Clip", "Web-Series", "TED Talk"}.issubset(formats))
         self.assertEqual(sum(1 for v in vids.json() if v["is_daily_pick"]), 1)
+        custom_vid = self.client.post(
+            "/api/v1/videos/submit",
+            headers=headers,
+            json={
+                "video_id": "custom-eIho2S0ZahI",
+                "answers": {},
+                "summary_transcript": "This talk explains how vocal cadence, honesty, and deliberate pauses keep engineering presentations engaging and clear.",
+                "summary_duration_seconds": 12.0,
+            },
+        )
+        self.assertEqual(custom_vid.status_code, 200)
+        self.assertEqual(custom_vid.json()["comprehension_score"], 100)
         vid_sub = self.client.post(
             "/api/v1/videos/submit",
             headers=headers,

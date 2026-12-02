@@ -261,12 +261,15 @@ async def live_interview_ws(
                 live_cm = None
 
         if live_cm is None:
-            await websocket.send_json(
-                {
-                    "type": "error",
-                    "message": f"Unable to connect to Gemini Live voice agent: {last_conn_err}",
-                }
-            )
+            raw_err = str(last_conn_err or "Connection failed")
+            if "location is not supported" in raw_err.lower():
+                friendly_err = (
+                    "Backend server region is geo-blocked by Google Gemini API ('User location is not supported'). "
+                    "Recreate your Render Web Service in Region: Oregon (US West) or Ohio (US East)."
+                )
+            else:
+                friendly_err = f"Unable to connect to Gemini Live voice agent: {raw_err}"
+            await websocket.send_json({"type": "error", "message": friendly_err})
             await websocket.close(code=1011)
             return
 

@@ -238,6 +238,156 @@ CURATED_VIDEOS: List[Dict[str, Any]] = [
             },
         ],
     },
+    {
+        "id": "vid-sysdesign-scale",
+        "title": "Designing Low-Latency Distributed Systems",
+        "speaker": "Martin Kleppmann · GOTO",
+        "category": "Tech & AI · Architecture & Trade-offs",
+        "format_tag": "Tech & AI",
+        "duration_label": "42:10",
+        "embed_url": "https://www.youtube-nocookie.com/embed/q0KGYwNbf-0",
+        "watch_url": "https://www.youtube.com/watch?v=q0KGYwNbf-0",
+        "transcript_excerpt": (
+            "Reliable distributed systems make explicit trade-offs between consistency, replication lag, and tail latency. "
+            "In architecture interviews, always quantify read-to-write ratios and failure recovery."
+        ),
+        "vocabulary": [
+            {"term": "tail latency", "meaning": "Highest latency percentiles such as p99 experienced by slower requests", "example": "Caching hot keys reduced our p99 tail latency below 15 milliseconds."},
+            {"term": "idempotent", "meaning": "An operation that produces the same result even if retried multiple times", "example": "Payment endpoints must be idempotent during network retries."},
+        ],
+        "questions": [
+            {
+                "id": "vq1",
+                "prompt": "Why should candidates quantify read-to-write ratios during system design?",
+                "options": [
+                    "To pick caching, indexing, and replication strategies grounded in workload reality",
+                    "To avoid drawing architecture diagrams",
+                    "To double the database size automatically",
+                ],
+                "correct": 0,
+            },
+        ],
+    },
+    {
+        "id": "vid-ted-bodylang",
+        "title": "Your Body Language May Shape Who You Are",
+        "speaker": "Amy Cuddy · TED",
+        "category": "TED Talk · Camera Presence & Confidence",
+        "format_tag": "TED Talk",
+        "duration_label": "21:02",
+        "embed_url": "https://www.youtube-nocookie.com/embed/Ks-_Mh1QhMc",
+        "watch_url": "https://www.youtube.com/watch?v=Ks-_Mh1QhMc",
+        "transcript_excerpt": (
+            "Nonverbal posture and eye-level framing shape how confident and composed you appear on video calls. "
+            "Open shoulders, calm breathing, and steady gaze signal readiness before your first sentence."
+        ),
+        "vocabulary": [
+            {"term": "composed", "meaning": "Calm, steady, and in control under scrutiny", "example": "Stay composed when an interviewer challenges your design choice."},
+            {"term": "nonverbal cues", "meaning": "Posture, eye contact, and facial expressions supporting spoken words", "example": "Consistent camera eye contact strengthens your nonverbal cues."},
+        ],
+        "questions": [
+            {
+                "id": "vq1",
+                "prompt": "How does calm posture affect remote video interviews?",
+                "options": [
+                    "It reduces visual fidgeting and projects steady executive presence",
+                    "It replaces the need for technical knowledge",
+                    "It speeds up Wi-Fi latency",
+                ],
+                "correct": 0,
+            },
+        ],
+    },
+    {
+        "id": "vid-podcast-huberman",
+        "title": "Controlling Stress & Speaking Under Interview Pressure",
+        "speaker": "Huberman Lab",
+        "category": "Podcast · Calm Voice & Focus",
+        "format_tag": "Podcast",
+        "duration_label": "Podcast Clip",
+        "embed_url": "https://www.youtube-nocookie.com/embed/ntfcfJ28eiU",
+        "watch_url": "https://www.youtube.com/watch?v=ntfcfJ28eiU",
+        "transcript_excerpt": (
+            "A single physiological sigh—two quick inhales through the nose followed by a slow exhale—drops heart rate "
+            "rapidly so your voice stays steady when an interviewer asks a tough follow-up."
+        ),
+        "vocabulary": [
+            {"term": "physiological", "meaning": "Relating to how the body naturally regulates nervous system responses", "example": "Controlling breath creates immediate physiological calm."},
+            {"term": "steady cadence", "meaning": "Even, measured speaking rhythm without rushed bursts", "example": "Maintaining a steady cadence eliminates panic fillers like 'um'."},
+        ],
+        "questions": [
+            {
+                "id": "vq1",
+                "prompt": "Why does a slow exhale help right before answering a difficult question?",
+                "options": [
+                    "It slows heart rate so you can think clearly and speak at a measured pace",
+                    "It makes you whisper softly",
+                    "It forces faster 200+ WPM speech",
+                ],
+                "correct": 0,
+            },
+        ],
+    },
+    {
+        "id": "vid-movie-socialnet",
+        "title": "Fast Technical Debate & Sharp Phrasing in Film",
+        "speaker": "Dialogue Breakdown",
+        "category": "Movie Clip · Crisp Argumentation",
+        "format_tag": "Movie Clip",
+        "duration_label": "Scene Study",
+        "embed_url": "https://www.youtube-nocookie.com/embed/lB95KLmpLR4",
+        "watch_url": "https://www.youtube.com/watch?v=lB95KLmpLR4",
+        "transcript_excerpt": (
+            "High-tempo movie scenes demonstrate concise rebuttals: speakers answer the core objection directly "
+            "without hedging phrases like 'basically I kind of think'."
+        ),
+        "vocabulary": [
+            {"term": "rebuttal", "meaning": "A direct, clear counter-argument addressing an objection", "example": "Give a crisp rebuttal backed by concrete metrics."},
+            {"term": "hedging", "meaning": "Using vague qualifiers like 'kind of' or 'maybe' that weaken authority", "example": "Drop unnecessary hedging phrases when defending your architecture."},
+        ],
+        "questions": [
+            {
+                "id": "vq1",
+                "prompt": "What weakens technical answers in fast-paced interviews?",
+                "options": [
+                    "Vague hedging words instead of direct, measurable statements",
+                    "Defining constraints clearly",
+                    "Pausing briefly before answering",
+                ],
+                "correct": 0,
+            },
+        ],
+    },
+    {
+        "id": "vid-star-behavioral",
+        "title": "Mastering FAANG Behavioral STAR Stories",
+        "speaker": "Engineering Career Talk",
+        "category": "Communication Talk · Behavioral & HR",
+        "format_tag": "Communication Talk",
+        "duration_label": "14:35",
+        "embed_url": "https://www.youtube-nocookie.com/embed/PJKYqLP6MRE",
+        "watch_url": "https://www.youtube.com/watch?v=PJKYqLP6MRE",
+        "transcript_excerpt": (
+            "Strong STAR answers spend under 20% on Situation and Task, and over 70% on your exact Actions and "
+            "quantifiable Result—using 'I' for ownership instead of hiding behind 'we'."
+        ),
+        "vocabulary": [
+            {"term": "quantifiable", "meaning": "Measurable with numbers, percentages, or concrete latency/cost deltas", "example": "Include quantifiable impact such as reducing query cost by 35%."},
+            {"term": "ownership", "meaning": "Taking clear personal accountability for technical decisions and trade-offs", "example": "Demonstrate ownership when explaining production incidents."},
+        ],
+        "questions": [
+            {
+                "id": "vq1",
+                "prompt": "Which part of a STAR story should take the largest share of your answer?",
+                "options": [
+                    "Background context about company history",
+                    "Your specific technical Actions and measurable Result",
+                    "Listing teammates' names",
+                ],
+                "correct": 1,
+            },
+        ],
+    },
 ]
 
 VOCAL_EXERCISES: List[Dict[str, Any]] = [
@@ -347,15 +497,25 @@ class Phase8Service:
     ) -> VideoPracticeResultResponse:
         video = next((v for v in CURATED_VIDEOS if v["id"] == payload.video_id), None)
         if video is None:
-            raise KeyError("Video resource not found.")
+            if payload.video_id.startswith("custom-"):
+                video = {
+                    "id": payload.video_id,
+                    "title": "Custom YouTube Practice Clip",
+                    "questions": [],
+                }
+            else:
+                raise KeyError("Video resource not found.")
 
-        correct = sum(
-            1
-            for q in video["questions"]
-            if payload.answers.get(q["id"]) == q["correct"]
-        )
-        total = max(1, len(video["questions"]))
-        comp_score = int(round((correct / total) * 100))
+        if video["questions"]:
+            correct = sum(
+                1
+                for q in video["questions"]
+                if payload.answers.get(q["id"]) == q["correct"]
+            )
+            total = max(1, len(video["questions"]))
+            comp_score = int(round((correct / total) * 100))
+        else:
+            comp_score = 100 if len(payload.summary_transcript.split()) >= 15 else 65
 
         summary_feedback: Dict[str, Any] = {}
         summary_wpm = 0.0

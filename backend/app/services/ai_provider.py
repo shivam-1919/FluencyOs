@@ -224,12 +224,68 @@ class OllamaProvider(AIProvider):
             raise ProviderUnavailableError(f"Ollama request failed: {exc}") from exc
 
 
+class GroqProvider(AIProvider):
+    """Free OpenAI-compatible Groq cloud fallback (works globally, including EU regions)."""
+
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
+
+    @property
+    def name(self) -> str:
+        return "groq"
+
+    def status(self) -> ProviderStatus:
+        has_key = bool(self._settings.groq_api_key.strip())
+        return ProviderStatus(
+            active_provider="groq",
+            model=self._settings.groq_model,
+            configured=has_key,
+            fallback_available=False,
+            note=(
+                f"Groq API ready ({self._settings.groq_model})."
+                if has_key
+                else "GROQ_API_KEY not set."
+            ),
+        )
+
+    async def generate_text(self, prompt: str, system_prompt: Optional[str] = None) -> str:
+        key = self._settings.groq_api_key.strip()
+        if not key:
+            raise ProviderUnavailableError("GROQ_API_KEY is not configured.")
+        messages = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+        messages.append({"role": "user", "content": prompt})
+        try:
+            async with httpx.AsyncClient(timeout=25.0) as client:
+                resp = await client.post(
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {key}"},
+                    json={
+                        "model": self._settings.groq_model,
+                        "messages": messages,
+                        "temperature": 0.4,
+                    },
+                )
+                resp.raise_for_status()
+                data = resp.json()
+                return (
+                    data.get("choices", [{}])[0]
+                    .get("message", {})
+                    .get("content", "")
+                    .strip()
+                )
+        except Exception as exc:
+            raise ProviderUnavailableError(f"Groq request failed: {exc}") from exc
+
+
 class AutoAIProvider(AIProvider):
-    """Tries Gemini first when configured, then falls back to local Ollama."""
+    """Tries Gemini first when configured, then Groq (if keyed), then local Ollama."""
 
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
         self._gemini = GeminiProvider(settings)
+        self._groq = GroqProvider(settings)
         self._ollama = OllamaProvider(settings)
 
     @property
@@ -238,18 +294,24 @@ class AutoAIProvider(AIProvider):
 
     def status(self) -> ProviderStatus:
         gem = self._gemini.status()
+        groq = self._groq.status()
         return ProviderStatus(
             active_provider="auto",
-            model=gem.model if gem.configured else self._settings.ollama_model,
-            configured=gem.configured,
+            model=gem.model if gem.configured else (groq.model if groq.configured else self._settings.ollama_model),
+            configured=gem.configured or groq.configured,
             fallback_available=True,
-            note="Auto mode: Gemini primary with Ollama/local fallback.",
+            note="Auto mode: Gemini primary with Groq/Ollama fallback.",
         )
 
     async def generate_text(self, prompt: str, system_prompt: Optional[str] = None) -> str:
         if self._settings.gemini_api_key.strip():
             try:
                 return await self._gemini.generate_text(prompt, system_prompt)
+            except ProviderUnavailableError:
+                pass
+        if self._settings.groq_api_key.strip():
+            try:
+                return await self._groq.generate_text(prompt, system_prompt)
             except ProviderUnavailableError:
                 pass
         return await self._ollama.generate_text(prompt, system_prompt)
@@ -263,6 +325,11 @@ def get_ai_provider(
     choice = (preferred or cfg.ai_provider).lower()
     if choice == "ollama":
         return OllamaProvider(cfg)
+    if choice == "groq":
+        return GroqProvider(cfg)
     if choice == "auto":
+        return AutoAIProvider(cfg)
+    # If Gemini is selected and Groq key is also present, allow transparent fallback on geo/quota errors
+    if choice == "gemini" and cfg.groq_api_key.strip():
         return AutoAIProvider(cfg)
     return GeminiProvider(cfg)
