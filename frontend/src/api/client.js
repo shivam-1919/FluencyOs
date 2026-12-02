@@ -1,5 +1,12 @@
-const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000/api/v1";
+export function getApiBaseUrl() {
+  const raw = (import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000/api/v1")
+    .trim()
+    .replace(/\/+$/, "");
+  if (!raw) return "http://127.0.0.1:8000/api/v1";
+  return raw.endsWith("/api/v1") ? raw : `${raw}/api/v1`;
+}
+
+const API_BASE_URL = getApiBaseUrl();
 
 const TOKEN_STORAGE_KEY = "fluencyos_token";
 
