@@ -28,9 +28,13 @@ def _ensure_additive_columns() -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     settings = get_settings()
-    settings.validate_production_settings()
-    Base.metadata.create_all(bind=engine)
-    _ensure_additive_columns()
+    try:
+        settings.validate_production_settings()
+        Base.metadata.create_all(bind=engine)
+        _ensure_additive_columns()
+    except Exception as exc:
+        print(f"[FluencyOS Startup Error] {type(exc).__name__}: {exc}", flush=True)
+        raise
     yield
 
 
