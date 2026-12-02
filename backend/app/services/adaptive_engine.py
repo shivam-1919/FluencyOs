@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.models.learning import (
     InterviewAnswer,
+    InterviewSession,
     MistakeLog,
     QuizAttempt,
     ReadingSession,
@@ -166,15 +167,14 @@ class AdaptiveEngine:
         )
         stuck_interview = db.scalar(
             select(InterviewAnswer)
-            .join(
-                # filter via session user ownership using subquery-like approach below
-                # handled cleanly via recent speaking or MistakeLog
-                MistakeLog,
-                MistakeLog.id == -1,
-                isouter=True,
+            .join(InterviewSession, InterviewAnswer.session_id == InterviewSession.id)
+            .where(
+                InterviewSession.user_id == user.id,
+                (InterviewAnswer.hesitation_events >= 2) | (InterviewAnswer.word_count < 15),
             )
+            .order_by(InterviewAnswer.created_at.desc())
+            .limit(1)
         )
-        _ = stuck_interview
 
         specs: List[dict] = []
 
@@ -255,8 +255,18 @@ class AdaptiveEngine:
                 }
             )
 
-        # Progressive Conversation / Interview Task
-        if insight.cefr_level in ("A1", "A2", "Unassessed"):
+        # Progressive Conversation / Interview Task (targets interview hesitations/short answers first)
+        if stuck_interview is not None:
+            specs.append(
+                {
+                    "title": f"Interview retry: expand structured depth on '{stuck_interview.question_text[:45]}'",
+                    "module": "Interview Studio",
+                    "route": "/interview",
+                    "duration_minutes": 12,
+                    "focus_area": "Interview Depth & Hesitation Control",
+                }
+            )
+        elif insight.cefr_level in ("A1", "A2", "Unassessed"):
             specs.append(
                 {
                     "title": "5-turn everyday conversation to build natural confidence",

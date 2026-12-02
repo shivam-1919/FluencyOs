@@ -4,7 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       api_base_url:
-        description: "Render Backend API URL (e.g. https://fluencyos-api.onrender.com/api/v1)"
+        description: "Backend API URL (e.g. https://your-space.hf.space/api/v1 or https://your-api.onrender.com/api/v1)"
+        required: false
+        type: string
+      live_web_url:
+        description: "Optional HTTPS app URL for auto-updating APK without re-downloading (e.g. https://your-space.hf.space)"
         required: false
         type: string
 
@@ -18,9 +22,9 @@ jobs:
       - name: Validate backend API URL
         id: config
         run: |
-          API_URL="${{ inputs.api_base_url || vars.VITE_API_BASE_URL }}"
+          API_URL="${{ inputs.api_base_url || vars.VITE_API_BASE_URL || inputs.live_web_url }}"
           if [ -z "$API_URL" ]; then
-            echo "::error::Missing api_base_url. Pass your Render URL (e.g. https://your-api.onrender.com/api/v1) when running this workflow or save VITE_API_BASE_URL in GitHub Repository Variables."
+            echo "::error::Provide live_web_url (e.g. https://your-space.hf.space) or api_base_url (e.g. https://your-api.onrender.com/api/v1)."
             exit 1
           fi
           echo "api_url=$API_URL" >> "$GITHUB_OUTPUT"
@@ -48,7 +52,16 @@ jobs:
         working-directory: frontend
         env:
           VITE_API_BASE_URL: ${{ steps.config.outputs.api_url }}
+          LIVE_WEB_URL: ${{ inputs.live_web_url }}
         run: |
+          if [ -n "$LIVE_WEB_URL" ]; then
+            node -e '
+              const fs = require("fs");
+              const cfg = JSON.parse(fs.readFileSync("capacitor.config.json", "utf8"));
+              cfg.server = { ...(cfg.server || {}), url: process.env.LIVE_WEB_URL.trim().replace(/\/+$/, ""), cleartext: false };
+              fs.writeFileSync("capacitor.config.json", JSON.stringify(cfg, null, 2));
+            '
+          fi
           npm ci
           npm run build
           npx cap sync android

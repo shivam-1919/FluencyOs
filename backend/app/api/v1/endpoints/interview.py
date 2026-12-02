@@ -113,7 +113,6 @@ async def live_interview_ws(
         await websocket.close(code=4003)
         return
 
-    db = SessionLocal()
     try:
         try:
             payload = decode_access_token(token)
@@ -123,28 +122,35 @@ async def live_interview_ws(
             await websocket.close(code=4001)
             return
 
-        user = db.scalar(
-            select(User).options(joinedload(User.profile)).where(User.id == user_id, User.is_active.is_(True))
-        )
-        session = db.scalar(
-            select(InterviewSession).where(
-                InterviewSession.id == session_id,
-                InterviewSession.user_id == user_id,
+        with SessionLocal() as db:
+            user = db.scalar(
+                select(User).options(joinedload(User.profile)).where(User.id == user_id, User.is_active.is_(True))
             )
-        )
-        if user is None or session is None:
-            await websocket.send_json({"type": "error", "message": "Interview session not found."})
-            await websocket.close(code=4004)
-            return
+            session = db.scalar(
+                select(InterviewSession).where(
+                    InterviewSession.id == session_id,
+                    InterviewSession.user_id == user_id,
+                )
+            )
+            if user is None or session is None:
+                await websocket.send_json({"type": "error", "message": "Interview session not found."})
+                await websocket.close(code=4004)
+                return
+
+            user_full_name = user.full_name
+            cefr = user.profile.current_cefr_level if user.profile else "B1"
+            iv_type = session.interview_type
+            focus_topics = list(session.focus_topics or ["C++", "DSA", "OS", "DBMS", "Python", "Machine Learning", "Generative AI"])
+            jd_raw = session.job_description or ""
+            target_session_id = session.id
 
         selected_voice = voice if voice in ALLOWED_LIVE_VOICES else "Aoede"
-        cefr = user.profile.current_cefr_level if user.profile else "B1"
-        topics_str = ", ".join(session.focus_topics or ["C++", "DSA", "OS", "DBMS", "Python", "Machine Learning", "Generative AI"])
-        jd_block = f"Target Job Description / Context: {session.job_description[:900]}\n" if session.job_description else ""
+        topics_str = ", ".join(focus_topics)
+        jd_block = f"Target Job Description / Context: {jd_raw[:900]}\n" if jd_raw else ""
 
         system_text = (
             "You are Alex Rivera, a strict FAANG-bar Senior Staff Interviewer conducting a real-time 1-on-1 video interview. "
-            f"Mode: {session.interview_type}. Focus Topics: {topics_str}. Candidate English Level: {cefr}.\n"
+            f"Mode: {iv_type}. Focus Topics: {topics_str}. Candidate English Level: {cefr}.\n"
             f"{jd_block}"
             "Strict Interview Conduct:\n"
             "1. Speak crisp, natural international English (1 to 3 sentences per turn). Never sound scripted or overly polite.\n"
@@ -279,8 +285,8 @@ async def live_interview_ws(
             )
             await live_session.send_realtime_input(
                 text=(
-                    f"Greet {user.full_name} in 1 short sentence and immediately ask a challenging, realistic "
-                    f"{session.interview_type} interview question on {topics_str}."
+                    f"Greet {user_full_name} in 1 short sentence and immediately ask a challenging, realistic "
+                    f"{iv_type} interview question on {topics_str}."
                 )
             )
 
@@ -345,7 +351,8 @@ async def live_interview_ws(
                             break
                 except WebSocketDisconnect:
                     stop_event.set()
-                except Exception:
+                except Exception as exc:
+                    print(f"[FluencyOS LiveWS Client Loop Error] {type(exc).__name__}: {exc}", flush=True)
                     stop_event.set()
 
             async def gemini_to_client() -> None:
@@ -437,29 +444,34 @@ async def live_interview_ws(
         _flush_ai_to_log()
         _flush_user_turn()
         vision_payload = latest_vision_summary if latest_vision_summary else None
-        if captured_turns:
-            await phase456_service.finalize_live_turns(
-                db=db,
-                user=user,
-                session_id=session.id,
-                turns=captured_turns,
-                full_transcript=full_transcript,
-                vision_summary=vision_payload,
-                look_away_timeline=look_away_moments,
+        with SessionLocal() as final_db:
+            final_user = final_db.scalar(
+                select(User).options(joinedload(User.profile)).where(User.id == user_id)
             )
-        else:
-            phase456_service.finish_interview(
-                db=db,
-                user=user,
-                session_id=session.id,
-                full_transcript=full_transcript,
-                vision_summary=vision_payload,
-                look_away_timeline=look_away_moments,
-            )
+            if final_user is not None:
+                if captured_turns:
+                    await phase456_service.finalize_live_turns(
+                        db=final_db,
+                        user=final_user,
+                        session_id=target_session_id,
+                        turns=captured_turns,
+                        full_transcript=full_transcript,
+                        vision_summary=vision_payload,
+                        look_away_timeline=look_away_moments,
+                    )
+                else:
+                    phase456_service.finish_interview(
+                        db=final_db,
+                        user=final_user,
+                        session_id=target_session_id,
+                        full_transcript=full_transcript,
+                        vision_summary=vision_payload,
+                        look_away_timeline=look_away_moments,
+                    )
 
         try:
-            await websocket.send_json({"type": "finalized", "session_id": session.id})
+            await websocket.send_json({"type": "finalized", "session_id": target_session_id})
         except Exception:
             pass
-    finally:
-        db.close()
+    except Exception as outer_exc:
+        print(f"[FluencyOS LiveWS Error] {type(outer_exc).__name__}: {outer_exc}", flush=True)

@@ -23,8 +23,12 @@ export function AuthProvider({ children }) {
     try {
       const me = await fetchCurrentUser();
       setUser(me);
-    } catch {
-      setStoredToken(null);
+    } catch (err) {
+      // Only discard stored JWT when the server explicitly rejects credentials (401).
+      // Transient cold-start 502/503 or offline errors should keep the user session token intact.
+      if (err?.status === 401) {
+        setStoredToken(null);
+      }
       setUser(null);
     } finally {
       setLoading(false);

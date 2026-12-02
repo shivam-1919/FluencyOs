@@ -27,7 +27,13 @@ async def transcribe_audio_clip(
     try:
         transcript = await provider.transcribe_audio(audio_bytes=audio_bytes, mime_type=mime_type)
     except ProviderUnavailableError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        msg = str(exc)
+        if "location is not supported" in msg.lower():
+            msg = (
+                "Server region is geo-blocked by Google Gemini API ('User location is not supported'). "
+                "Deploy backend in US (e.g. Render Oregon or Hugging Face US Space)."
+            )
+        raise HTTPException(status_code=503, detail=msg) from exc
 
     return {
         "user_id": current_user.id,

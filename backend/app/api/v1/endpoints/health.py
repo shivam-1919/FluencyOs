@@ -20,6 +20,13 @@ def health_check(db: Session = Depends(get_db)) -> dict:
     except Exception:
         db_ok = False
 
+    dialect = settings.database_url.split("://")[0].split("+")[0]
+    persistence = (
+        "Supabase / PostgreSQL"
+        if "postgres" in dialect.lower()
+        else "SQLite (PostgreSQL/Supabase-compatible)"
+    )
+
     return {
         "status": "ok" if db_ok else "degraded",
         "app": settings.app_name,
@@ -27,8 +34,8 @@ def health_check(db: Session = Depends(get_db)) -> dict:
         "phase": 9,
         "database": {
             "connected": db_ok,
-            "dialect": settings.database_url.split("://")[0].split("+")[0],
-            "persistence": "SQLite (PostgreSQL/Supabase-compatible)",
+            "dialect": dialect,
+            "persistence": persistence,
         },
         "ai_provider": {
             "active": provider_status.active_provider,
