@@ -28,14 +28,17 @@ export function ConversationPage() {
   const [draft, setDraft] = useState("");
   const [speakReplies, setSpeakReplies] = useState(true);
   const [history, setHistory] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
     if (!isAuthenticated) return;
+    setHistoryLoading(true);
     fetchConversationHistory()
       .then(setHistory)
-      .catch(() => {});
+      .catch((err) => setError(err.message || "Failed to load conversation history."))
+      .finally(() => setHistoryLoading(false));
   }, [isAuthenticated]);
 
   async function handleStart(e) {
@@ -252,14 +255,16 @@ export function ConversationPage() {
         )}
       </Card>
 
-      {history.length > 0 && (
-        <Card>
-          <CardHeader title="Recent Conversations" subtitle="Saved sessions" />
+      <Card>
+        <CardHeader title="Recent Conversations" subtitle="Saved sessions" />
+        {historyLoading ? (
+          <div className="h-14 animate-pulse rounded-xl bg-[#1B263B]" />
+        ) : history.length > 0 ? (
           <div className="space-y-2">
             {history.slice(0, 5).map((item) => (
               <div
                 key={item.id}
-                className="flex items-center justify-between rounded-xl border border-white/[0.07] bg-[#090D18]/50 px-4 py-2.5 text-xs"
+                className="flex items-center justify-between rounded-xl border border-[#25334C] bg-[#090D18]/50 px-4 py-2.5 text-xs"
               >
                 <div>
                   <span className="font-semibold text-[#F8FAFC]">{item.topic}</span>
@@ -271,8 +276,12 @@ export function ConversationPage() {
               </div>
             ))}
           </div>
-        </Card>
-      )}
+        ) : (
+          <p className="rounded-xl border border-dashed border-[#25334C] bg-[#090D18]/40 px-4 py-3 text-xs text-[#94A3B8]">
+            No conversation history yet. Start a scenario above and select "End &amp; Get Feedback" when done.
+          </p>
+        )}
+      </Card>
     </div>
   );
 }

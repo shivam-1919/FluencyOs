@@ -905,13 +905,19 @@ class Phase456Service:
         word_selection_issues = list(speech_eval.get("word_selection_feedback", []))
         grammar_issues = list(speech_eval.get("grammar_feedback", []))
         improvements = list(speech_eval.get("coaching_tips", []))
+        ai_graded = False
+        completeness_score = max(15, min(85, int(round(min(1.0, wc / 55.0) * 85)))) if not gives_up else 15
+        conceptual_score = tech_score
+        reasoning_score = max(15, min(88, 25 + reasoning_hits * 14)) if not gives_up else 15
+        structure_score = concise_score
+        clarity_score = int(round((delivery_score + grammar_score) / 2.0))
 
         provider = get_ai_provider(preferred=preferred_provider)
         try:
             ai_eval = await provider.generate_json(
                 system_prompt=(
                     "You are a strict FAANG Senior Staff Interviewer & Hiring Committee Evaluator. "
-                    "NEVER inflate scores or flatter weak answers. Grade strictly:\n"
+                    "NEVER inflate scores or flatter weak answers. Keep Technical Correctness separate from Communication Quality. Grade strictly:\n"
                     "- 0-20: 'I don't know', wrong, off-topic, or <10 words.\n"
                     "- 21-45: Vague/textbook-only, missing complexity/trade-offs/metrics, or dodges follow-up.\n"
                     "- 46-64: Partially right but lacks depth, edge cases, or clear structure.\n"
@@ -927,31 +933,52 @@ class Phase456Service:
                     f"{speech_eval['filler_count']} fillers, {hesitation_events} stuck pauses ({pause_duration_seconds}s).\n\n"
                     "Return JSON with keys:\n"
                     "- technical_correctness (int 0-100)\n"
+                    "- conceptual_understanding (int 0-100)\n"
+                    "- completeness (int 0-100)\n"
+                    "- problem_solving_reasoning (int 0-100)\n"
                     "- relevance (int 0-100)\n"
+                    "- clarity (int 0-100)\n"
+                    "- structure (int 0-100)\n"
                     "- conciseness (int 0-100)\n"
                     "- grammar_score (int 0-100)\n"
                     "- word_selection_score (int 0-100)\n"
                     "- verdict ('No-Hire' | 'Lean No-Hire' | 'Hire' | 'Strong Hire')\n"
-                    "- why_this_score (1-2 blunt sentences explaining exact deductions)\n"
+                    "- why_this_score (1-2 blunt sentences citing transcript evidence for technical vs communication deductions)\n"
                     "- word_selection_issues (list of {weak_phrase, suggested_words, reason}, max 3)\n"
                     "- grammar_issues (list of {original, correction, explanation}, max 3)\n"
                     "- what_you_should_have_spoken (a realistic 3-5 sentence first-person spoken script the candidate SHOULD have said on behalf of their actual experience/question)\n"
                     "- improvements (list of 2-3 specific drills/fixes)"
                 ),
             )
-            for key, default_val in [
-                ("technical_correctness", tech_score),
-                ("relevance", rel_score),
-                ("conciseness", concise_score),
-                ("grammar_score", grammar_score),
-                ("word_selection_score", word_sel_score),
+            ai_graded = True
+            for key in [
+                "technical_correctness",
+                "conceptual_understanding",
+                "completeness",
+                "problem_solving_reasoning",
+                "relevance",
+                "clarity",
+                "structure",
+                "conciseness",
+                "grammar_score",
+                "word_selection_score",
             ]:
                 if isinstance(ai_eval.get(key), (int, float)):
                     clamped = max(0, min(100, int(round(ai_eval[key]))))
                     if key == "technical_correctness":
                         tech_score = clamped
+                    elif key == "conceptual_understanding":
+                        conceptual_score = clamped
+                    elif key == "completeness":
+                        completeness_score = clamped
+                    elif key == "problem_solving_reasoning":
+                        reasoning_score = clamped
                     elif key == "relevance":
                         rel_score = clamped
+                    elif key == "clarity":
+                        clarity_score = clamped
+                    elif key == "structure":
+                        structure_score = clamped
                     elif key == "conciseness":
                         concise_score = clamped
                     elif key == "grammar_score":
@@ -988,13 +1015,21 @@ class Phase456Service:
             if isinstance(ai_eval.get("improvements"), list) and ai_eval["improvements"]:
                 improvements = [str(i) for i in ai_eval["improvements"][:3] if i]
         except (ProviderUnavailableError, Exception):
-            pass
+            ai_graded = False
+
+        confidence_note = (
+            "Evaluated using measured speech metrics + AI strict technical/communication rubric."
+            if ai_graded
+            else "Fallback estimate from measured WPM/fillers + heuristic depth rules (AI grader unavailable)."
+        )
 
         metrics_json: Dict[str, Any] = {
             "timestamp": timestamp_label,
             "stuck_moments": stuck_moments or [],
             "verdict": verdict,
             "why_this_score": why_this_score,
+            "confidence_note": confidence_note,
+            "ai_graded": ai_graded,
             "word_selection_issues": word_selection_issues[:4],
             "measured": {
                 "word_count": wc,
@@ -1010,6 +1045,22 @@ class Phase456Service:
                 "conciseness": concise_score,
                 "grammar": grammar_score,
                 "word_selection": word_sel_score,
+                "delivery": delivery_score,
+            },
+            "technical_breakdown": {
+                "accuracy": tech_score,
+                "conceptual_understanding": conceptual_score,
+                "completeness": completeness_score,
+                "problem_solving_reasoning": reasoning_score,
+                "relevance": rel_score,
+            },
+            "communication_breakdown": {
+                "fluency": delivery_score,
+                "grammar": grammar_score,
+                "vocabulary": word_sel_score,
+                "clarity": clarity_score,
+                "structure": structure_score,
+                "conciseness": concise_score,
                 "delivery": delivery_score,
             },
         }

@@ -473,9 +473,18 @@ class Phase3Service:
         )
 
     async def generate_reading_passage(
-        self, user: User, topic_override: Optional[str] = None
+        self,
+        user: User,
+        topic_override: Optional[str] = None,
+        level_override: Optional[str] = None,
     ) -> ReadingPassageResponse:
-        cefr = user.profile.current_cefr_level if user.profile else "B1"
+        allowed_levels = {"A1", "A2", "B1", "B2", "C1", "C2"}
+        cleaned_level = (level_override or "").strip().upper()
+        cefr = (
+            cleaned_level
+            if cleaned_level in allowed_levels
+            else (user.profile.current_cefr_level if user.profile else "B1")
+        )
         if cefr in ("Unassessed", "B1", "B2"):
             band = "B1-B2"
         elif cefr in ("A1", "A2"):

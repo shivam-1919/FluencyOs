@@ -1,8 +1,12 @@
 # FluencyOS — Codebase Audit & Prioritized Improvement Plan (`PROJECT_AUDIT.md`)
 
 **Audit Date:** 2026-12-02  
-**Scope:** Full-stack codebase inspection (no application source code modified during Phase 1).  
-**Baseline Verification:** Backend unit suite (`python -m unittest discover -s tests -v`) ran `test_complete_learning_journey` -> `1 test, OK (4.369s)`. Note: only 1 monolithic backend SQLite test exists; zero automated frontend tests exist.
+**Status:** Phases 1–10 Implemented & Verified  
+**Verification Summary:**
+- Backend regression suite: 9 unittest tests (`test_full_flow.py`, `test_phase2_security.py`, `test_phases_4_to_8.py`) covering auth rate limits, user isolation, WS session completion/isolation guards, single-URL SPA serving, strict technical vs. communication evaluation, CEFR Reading level selector, adaptive task deduplication, Vocal score isolation, composite DB indexes, and AI provider fallback.
+- Python 3.12 compatibility: `typing.get_type_hints()` checked cleanly across all `app.*` modules.
+- Frontend unit tests: 4 Node ESM assertions (`frontend/tests/frontend_utils.test.mjs`) covering URL/WebSocket normalization, 16 kHz Int16 PCM downsampling/clamping, `LiveAudioPlayer` turn-generation gating, and `FaceEyeContactTracker` cleanup/defaults.
+- Frontend production build (`vite build`) & Capacitor Android sync (`npx cap sync android`) verified cleanly with `React.lazy()` route code-splitting.
 
 ---
 
@@ -88,26 +92,25 @@
 
 ## 4. Prioritized Improvement Roadmap (Phases 2–10)
 
-- **Phase 2 — Critical Bug Fixes, Security & DB Connection Hygiene:**
-  - Fix WebSocket DB connection hold in `interview.py` (close DB session after initial read, reopen cleanly on finalization so pooler connections aren't pinned during live calls).
-  - Fix dead unfiltered query in `adaptive_engine.py` (`stuck_interview` join) and filter by `InterviewSession.user_id`.
-  - Fix `AuthContext.jsx` to only clear JWT on `401`, fix `health.py` persistence label, add auth rate limiting, and sanitize WS error payloads.
-  - Clean up unstaged CRLF noise and add user-isolation & auth/DB tests.
-- **Phase 3 — Strict Design System Restoration & Shared UI Components (Stitch Reference):**
-  - Restore exact `#090D18` / `#0C1220` / `#151E30` / `#1B263B` / `#60A5FA` / `#A78BFA` tokens, `Inter` + `JetBrains Mono` typography (`tabular-nums`), and align Dashboard, AppShell, and Interview Studio with Stitch `projects/10833470118976328510`.
-  - Add consistent loading, empty, and error states across all 12 modules (`VideosPage`, `AnalyticsPage`, `VocalPage`, `ConversationPage`, etc.) and implement `React.lazy()` route code-splitting in `App.jsx`.
-- **Phase 4 — Interview WebSocket, Audio Engine & Gemini Live Reliability:**
-  - Upgrade audio capture (`AudioWorkletNode` + fallback), monotonic AudioContext clock/turn IDs (no duplicate playback), WebSocket heartbeat ping/pong + clean disconnect/reconnect, session timeout safety, and explicit state badges (`Connecting`, `AI Speaking`, `Listening`, `Processing`, `Reconnecting`).
-- **Phase 5 — MediaPipe Performance, Evaluation Strictness & Speech Analysis:**
-  - Add adaptive MediaPipe frame pacing (auto-throttle under CPU load, pause when tab hidden, monotonic timestamps, low-light confidence feedback, explicit "Estimate" labeling).
-  - Separate **Technical Correctness** (`Accuracy`, `Conceptual`, `Completeness`, `Reasoning`, `Relevance`) and **Communication Quality** (`Fluency`, `Grammar`, `Vocabulary`, `Clarity`, `Structure`, `Conciseness`, `Delivery`) with transcript evidence, confidence notes, and **AI vs. Measured** separation in Speaking & Evaluation.
-- **Phase 6 — Adaptive Learning Engine:**
-  - Connect real `InterviewAnswer` hesitation/weakness signals + `MistakeLog` spaced-repetition progression to difficulty scaling and non-repeating daily task generation, verifying Vocal isolation.
-- **Phase 7 — AI Conversation & Reading/Quiz/Video Modules:**
-  - Enhance AI coach flow (natural dialogue first, structured post-session feedback + vocab card extraction), Reading difficulty selector, and Quiz/Video UX polish.
-- **Phase 8 — Analytics & Database Hardening:**
-  - Add DB indexes, full analytics trends (`CEFR progression`, hesitation reduction, reading speed, vocabulary growth), and graceful sparse-data states.
-- **Phase 9 — PWA, Android Capacitor & Deployment Polish:**
-  - Verify Capacitor permissions, offline PWA fallback caching strategy, and APK build ergonomics.
-- **Phase 10 — Full Regression Suite & Documentation:**
-  - Expand automated backend + frontend test coverage across all modules and document verified setup/runbook.
+- **Phase 2 — Critical Bug Fixes, Security & DB Connection Hygiene (Completed):**
+  - Fixed WebSocket DB connection hold in `interview.py` (closes DB session after initial read, reopens cleanly on finalization so pooler connections aren't pinned during live calls, with dynamic `db_session.SessionLocal()` lookup and clean `except` WS close).
+  - Fixed dead unfiltered query in `adaptive_engine.py` (`stuck_interview` join) and filtered by `InterviewSession.user_id`.
+  - Fixed `AuthContext.jsx` to only clear JWT on `401`, updated `health.py` persistence label, added auth rate limiting, added single-URL multi-stage `Dockerfile` + FastAPI SPA fallback, and added user-isolation & auth/DB tests.
+- **Phase 3 — Strict Design System Restoration & Shared UI Components (Completed):**
+  - Restored exact `#090D18` / `#0C1220` / `#151E30` / `#1B263B` / `#60A5FA` / `#A78BFA` tokens, `Inter` + `JetBrains Mono` typography (`tabular-nums`), and aligned Dashboard, AppShell, and Interview Studio with Stitch `projects/10833470118976328510`.
+  - Added loading, empty, and error states across modules and implemented `React.lazy()` route code-splitting in `App.jsx`.
+- **Phase 4 — Interview WebSocket, Audio Engine & Gemini Live Reliability (Completed):**
+  - Added `createMicPcmStreamer` (`AudioWorkletNode` with `ScriptProcessorNode` fallback), monotonic `AudioContext` clock + `turn_gen` gating in `LiveAudioPlayer`, WebSocket heartbeat `ping`/`pong`, 1-attempt reconnect, `25m` safety timeout, completed-session WS `4009` guard, and explicit status badges (`Connecting`, `Reconnecting`, `AI Speaking`, `Listening`, `Saving & evaluating`).
+- **Phase 5 — MediaPipe Performance, Evaluation Strictness & Speech Analysis (Completed):**
+  - Upgraded `FaceEyeContactTracker` (`faceTracker.js`) with monotonic `detectForVideo` timestamps, adaptive frame interval (`125ms` -> `250ms` under load), `document.hidden` skip, low-light/framing hint, explicit `(est.)` labeling, and clean `close()` reset.
+  - Added async timeouts (`asyncio.wait_for`) in `ai_provider.py` and strict independent `technical_breakdown` vs `communication_breakdown` + `confidence_note` in `phase4_5_6_service.py` and `EvaluationPage.jsx`.
+- **Phase 6 — Adaptive Learning Engine (Completed):**
+  - Connected `InterviewAnswer` hesitation/weakness signals + `MistakeLog` spaced-repetition progression to difficulty scaling and `(module, focus_area)` today-pending task deduplication in `adaptive_engine.py`, preserving strict Vocal isolation.
+- **Phase 7 — AI Conversation & Reading/Quiz/Video Modules (Completed):**
+  - Polished `ConversationPage.jsx` loading/empty/error states (non-interruptive post-session feedback + replay) and added optional CEFR level selector (`Auto`, `A2`, `B1`, `B2`, `C1`) in `reading.py`, `phase3_service.py`, `client.js`, and `ReadingPage.jsx`.
+- **Phase 8 — Analytics & Database Hardening (Completed):**
+  - Added composite SQLAlchemy indexes (`ix_daily_tasks_user_date`, `ix_study_logs_user_date`, `ix_mistake_logs_user_mastered_review`, `ix_interview_sessions_user_status`), dialect-safe `_ensure_additive_columns()` + index sync in `main.py`, and graceful sparse/empty chart states in `AnalyticsPage.jsx`.
+- **Phase 9 — PWA, Android Capacitor & Deployment Polish (Completed):**
+  - Verified `sw.js` excludes `/api/` and external origins (MediaPipe WASM/CDN) with network-first navigation fallback, verified `live_web_url` CI support for Android APK, and synced Capacitor Android assets.
+- **Phase 10 — Full Regression Suite & Documentation (Completed):**
+  - Added `backend/tests/test_phases_4_to_8.py` and `frontend/tests/frontend_utils.test.mjs`, verified full test suites, Python 3.12 type hints, production `vite build`, and `npx cap sync android`.

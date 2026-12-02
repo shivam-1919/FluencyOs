@@ -14,7 +14,8 @@ from sqlalchemy.orm import Session, joinedload
 from app.api.deps import get_current_user
 from app.core.config import get_settings
 from app.core.security import decode_access_token
-from app.db.session import SessionLocal, get_db
+import app.db.session as db_session
+from app.db.session import get_db
 from app.models.learning import InterviewSession
 from app.models.user import User
 from app.schemas.phase4_5_6 import (
@@ -29,6 +30,7 @@ from app.services.phase4_5_6_service import phase456_service
 router = APIRouter()
 
 ALLOWED_LIVE_VOICES = {"Aoede", "Kore", "Charon", "Fenrir", "Puck"}
+MAX_LIVE_CALL_SECONDS = 25 * 60  # 25-minute safety ceiling per call
 
 
 def _fmt_ts(seconds: float) -> str:
@@ -122,7 +124,7 @@ async def live_interview_ws(
             await websocket.close(code=4001)
             return
 
-        with SessionLocal() as db:
+        with db_session.SessionLocal() as db:
             user = db.scalar(
                 select(User).options(joinedload(User.profile)).where(User.id == user_id, User.is_active.is_(True))
             )
@@ -135,6 +137,10 @@ async def live_interview_ws(
             if user is None or session is None:
                 await websocket.send_json({"type": "error", "message": "Interview session not found."})
                 await websocket.close(code=4004)
+                return
+            if session.status == "completed":
+                await websocket.send_json({"type": "error", "message": "This interview session is already completed."})
+                await websocket.close(code=4009)
                 return
 
             user_full_name = user.full_name
@@ -191,6 +197,7 @@ async def live_interview_ws(
             "stuck_moments": [],
             "last_question_for_turn": "",
             "last_look_away_at": -999.0,
+            "turn_gen": 0,
         }
         stop_event = asyncio.Event()
 
@@ -294,8 +301,17 @@ async def live_interview_ws(
                 try:
                     while not stop_event.is_set():
                         raw_msg = await websocket.receive_text()
+                        if time.monotonic() - call_start >= MAX_LIVE_CALL_SECONDS:
+                            await websocket.send_json(
+                                {"type": "timeout", "message": "Maximum 25-minute live call duration reached."}
+                            )
+                            stop_event.set()
+                            break
                         msg = json.loads(raw_msg)
                         mtype = msg.get("type")
+                        if mtype == "ping":
+                            await websocket.send_json({"type": "pong", "elapsed": round(time.monotonic() - call_start, 1)})
+                            continue
                         if mtype == "audio" and msg.get("data"):
                             pcm_bytes = base64.b64decode(msg["data"])
                             await live_session.send_realtime_input(
@@ -368,7 +384,9 @@ async def live_interview_ws(
                             elapsed = time.monotonic() - call_start
 
                             if sc.interrupted:
-                                await websocket.send_json({"type": "interrupted"})
+                                interrupted_gen = state["turn_gen"]
+                                state["turn_gen"] += 1
+                                await websocket.send_json({"type": "interrupted", "turn_gen": interrupted_gen})
 
                             if sc.input_transcription and sc.input_transcription.text:
                                 _flush_ai_to_log()
@@ -401,7 +419,7 @@ async def live_interview_ws(
                                     if part.inline_data and part.inline_data.data:
                                         b64 = base64.b64encode(part.inline_data.data).decode("ascii")
                                         await websocket.send_json(
-                                            {"type": "audio", "data": b64}
+                                            {"type": "audio", "data": b64, "turn_gen": state["turn_gen"]}
                                         )
 
                             if sc.output_transcription and sc.output_transcription.text:
@@ -420,7 +438,8 @@ async def live_interview_ws(
 
                             if sc.turn_complete:
                                 _flush_ai_to_log()
-                                await websocket.send_json({"type": "turn_complete"})
+                                state["turn_gen"] += 1
+                                await websocket.send_json({"type": "turn_complete", "turn_gen": state["turn_gen"]})
                 except Exception as exc:
                     if not stop_event.is_set():
                         try:
@@ -444,7 +463,7 @@ async def live_interview_ws(
         _flush_ai_to_log()
         _flush_user_turn()
         vision_payload = latest_vision_summary if latest_vision_summary else None
-        with SessionLocal() as final_db:
+        with db_session.SessionLocal() as final_db:
             final_user = final_db.scalar(
                 select(User).options(joinedload(User.profile)).where(User.id == user_id)
             )
@@ -475,3 +494,10 @@ async def live_interview_ws(
             pass
     except Exception as outer_exc:
         print(f"[FluencyOS LiveWS Error] {type(outer_exc).__name__}: {outer_exc}", flush=True)
+        try:
+            await websocket.send_json(
+                {"type": "error", "message": "Live interview session ended unexpectedly."}
+            )
+            await websocket.close(code=1011)
+        except Exception:
+            pass

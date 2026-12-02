@@ -138,7 +138,12 @@ class GeminiProvider(AIProvider):
         if not self._settings.gemini_api_key.strip():
             raise ProviderUnavailableError("GEMINI_API_KEY is not configured.")
         try:
-            return await asyncio.to_thread(self._call_sync, prompt, system_prompt)
+            return await asyncio.wait_for(
+                asyncio.to_thread(self._call_sync, prompt, system_prompt),
+                timeout=28.0,
+            )
+        except asyncio.TimeoutError as exc:
+            raise ProviderUnavailableError("Gemini request timed out after 28s.") from exc
         except Exception as exc:
             raise ProviderUnavailableError(f"Gemini request failed: {exc}") from exc
 
@@ -179,7 +184,12 @@ class GeminiProvider(AIProvider):
         if not self._settings.gemini_api_key.strip():
             raise ProviderUnavailableError("GEMINI_API_KEY is required for server-side audio transcription.")
         try:
-            return await asyncio.to_thread(self._transcribe_sync, audio_bytes, mime_type)
+            return await asyncio.wait_for(
+                asyncio.to_thread(self._transcribe_sync, audio_bytes, mime_type),
+                timeout=30.0,
+            )
+        except asyncio.TimeoutError as exc:
+            raise ProviderUnavailableError("Audio transcription timed out after 30s.") from exc
         except Exception as exc:
             raise ProviderUnavailableError(f"Audio transcription failed: {exc}") from exc
 

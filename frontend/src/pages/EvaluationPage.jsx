@@ -421,6 +421,38 @@ export function EvaluationPage() {
                           </div>
                         )}
 
+                        {(ans.metrics_json?.technical_breakdown || ans.metrics_json?.communication_breakdown) && (
+                          <div className="grid grid-cols-1 gap-2 rounded-xl border border-[#25334C] bg-[#0C1220] p-3 sm:grid-cols-2">
+                            <div>
+                              <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-[#A78BFA]">
+                                Technical Correctness [Est]
+                              </div>
+                              <div className="flex flex-wrap gap-1.5 text-[10px] tabular-nums text-[#CBD5E1]">
+                                <span>Accuracy: {ans.metrics_json?.technical_breakdown?.accuracy ?? est.technical_correctness ?? "—"}%</span>
+                                <span>· Concept: {ans.metrics_json?.technical_breakdown?.conceptual_understanding ?? "—"}%</span>
+                                <span>· Complete: {ans.metrics_json?.technical_breakdown?.completeness ?? "—"}%</span>
+                                <span>· Reasoning: {ans.metrics_json?.technical_breakdown?.problem_solving_reasoning ?? "—"}%</span>
+                              </div>
+                            </div>
+                            <div>
+                              <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-[#4ADE80]">
+                                Communication Quality [Est]
+                              </div>
+                              <div className="flex flex-wrap gap-1.5 text-[10px] tabular-nums text-[#CBD5E1]">
+                                <span>Fluency: {ans.metrics_json?.communication_breakdown?.fluency ?? est.delivery ?? "—"}%</span>
+                                <span>· Grammar: {ans.metrics_json?.communication_breakdown?.grammar ?? est.grammar ?? "—"}%</span>
+                                <span>· Clarity: {ans.metrics_json?.communication_breakdown?.clarity ?? "—"}%</span>
+                                <span>· Structure: {ans.metrics_json?.communication_breakdown?.structure ?? "—"}%</span>
+                              </div>
+                            </div>
+                            {ans.metrics_json?.confidence_note && (
+                              <div className="sm:col-span-2 text-[10px] text-[#94A3B8]">
+                                {ans.metrics_json.confidence_note}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
                         <div className="flex flex-wrap gap-2 text-[11px] text-[#94A3B8]">
                           <span>Measured: {meas.word_count ?? ans.word_count} words</span>
                           <span>· {meas.wpm ?? ans.wpm} WPM</span>

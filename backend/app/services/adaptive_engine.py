@@ -324,21 +324,24 @@ class AdaptiveEngine:
 
     def generate_next_day_plan(self, db: Session, user: User) -> AdaptiveInsightResponse:
         insight = self.analyze(db, user)
-        existing_titles = {
-            row
-            for row in db.scalars(
-                select(DailyTaskItem.title).where(
+        today = date.today()
+        pending_rows = list(
+            db.scalars(
+                select(DailyTaskItem).where(
                     DailyTaskItem.user_id == user.id,
                     DailyTaskItem.completed.is_(False),
                 )
             )
+        )
+        existing_titles = {row.title for row in pending_rows}
+        existing_today_pairs = {
+            (row.module, row.focus_area) for row in pending_rows if row.task_date == today
         }
 
         specs = self._build_personalized_task_specs(db, user, insight)
         added = 0
-        today = date.today()
         for spec in specs:
-            if spec["title"] in existing_titles:
+            if spec["title"] in existing_titles or (spec["module"], spec["focus_area"]) in existing_today_pairs:
                 continue
             db.add(
                 DailyTaskItem(
@@ -354,6 +357,8 @@ class AdaptiveEngine:
                     task_date=today,
                 )
             )
+            existing_titles.add(spec["title"])
+            existing_today_pairs.add((spec["module"], spec["focus_area"]))
             added += 1
 
         db.commit()

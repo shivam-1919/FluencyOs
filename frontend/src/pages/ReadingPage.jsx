@@ -10,6 +10,7 @@ import { VoiceRecorderBox } from "../components/speech/VoiceRecorderBox";
 
 export function ReadingPage() {
   const { isAuthenticated } = useAuth();
+  const [level, setLevel] = useState("Auto");
   const [passage, setPassage] = useState(null);
   const [transcript, setTranscript] = useState("");
   const [metrics, setMetrics] = useState({ durationSeconds: 20, hesitationEvents: 0 });
@@ -18,20 +19,20 @@ export function ReadingPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
-  const loadPassage = useCallback(async () => {
+  const loadPassage = useCallback(async (selectedLevel = level) => {
     setLoading(true);
     setError("");
     setEvaluation(null);
     setTranscript("");
     try {
-      const res = await fetchReadingPassage();
+      const res = await fetchReadingPassage(undefined, selectedLevel);
       setPassage(res);
     } catch (err) {
       setError(err.message || "Failed to generate passage.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [level]);
 
   useEffect(() => {
     if (isAuthenticated) loadPassage();
@@ -73,7 +74,26 @@ export function ReadingPage() {
           subtitle={`${passage?.topic || "Technical"} · Level ${passage?.cefr_level || "B1"} · ${passage?.word_count || 0} words`}
           badge={<Badge variant="blue">{passage?.source}</Badge>}
           action={
-            <div className="flex gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-xl border border-[#25334C] bg-[#090D18] p-0.5 text-[11px]">
+                {["Auto", "A2", "B1", "B2", "C1"].map((lvl) => (
+                  <button
+                    key={lvl}
+                    type="button"
+                    onClick={() => {
+                      setLevel(lvl);
+                      loadPassage(lvl);
+                    }}
+                    className={`rounded-lg px-2 py-1 font-medium transition-colors ${
+                      level === lvl
+                        ? "bg-[#60A5FA] text-[#090D18]"
+                        : "text-[#94A3B8] hover:text-[#F8FAFC]"
+                    }`}
+                  >
+                    {lvl}
+                  </button>
+                ))}
+              </div>
               <button
                 type="button"
                 onClick={() => speakText(passage?.passage_text)}
@@ -84,7 +104,7 @@ export function ReadingPage() {
               </button>
               <button
                 type="button"
-                onClick={loadPassage}
+                onClick={() => loadPassage(level)}
                 className="inline-flex items-center gap-1 rounded-xl border border-white/10 px-3 py-1.5 text-xs font-medium text-[#F8FAFC]"
               >
                 <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />

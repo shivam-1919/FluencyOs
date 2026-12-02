@@ -1,4 +1,4 @@
-import { getApiBaseUrl } from "../api/client";
+import { getApiBaseUrl } from "../api/client.js";
 
 export function getWebSocketBaseUrl() {
   const apiBase = getApiBaseUrl();
@@ -46,6 +46,100 @@ export function downsampleTo16kPcmBase64(float32Input, inputSampleRate) {
   return btoa(binary);
 }
 
+const WORKLET_CODE = `
+class PcmCaptureProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this._buf = new Float32Array(2048);
+    this._offset = 0;
+  }
+  process(inputs) {
+    const input = inputs[0];
+    if (!input || !input[0]) return true;
+    const ch = input[0];
+    for (let i = 0; i < ch.length; i++) {
+      this._buf[this._offset++] = ch[i];
+      if (this._offset >= this._buf.length) {
+        this.port.postMessage(this._buf.slice(0));
+        this._offset = 0;
+      }
+    }
+    return true;
+  }
+}
+registerProcessor('fluencyos-pcm-capture', PcmCaptureProcessor);
+`;
+
+export async function createMicPcmStreamer(micCtx, mediaStream, { onPcm16Base64, onRmsLevel }) {
+  const source = micCtx.createMediaStreamSource(mediaStream);
+  const silentGain = micCtx.createGain();
+  silentGain.gain.value = 0;
+  silentGain.connect(micCtx.destination);
+
+  let lastUiTs = 0;
+  const handleSamples = (float32) => {
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    if (onRmsLevel && now - lastUiTs > 90) {
+      lastUiTs = now;
+      let sumSq = 0;
+      for (let i = 0; i < float32.length; i += 8) {
+        sumSq += float32[i] * float32[i];
+      }
+      const rms = Math.sqrt(sumSq / Math.max(1, float32.length / 8));
+      onRmsLevel(Math.min(1, rms * 6.5));
+    }
+    if (onPcm16Base64) {
+      onPcm16Base64(downsampleTo16kPcmBase64(float32, micCtx.sampleRate));
+    }
+  };
+
+  if (micCtx.audioWorklet && typeof AudioWorkletNode !== "undefined" && typeof Blob !== "undefined") {
+    let blobUrl = "";
+    try {
+      blobUrl = URL.createObjectURL(new Blob([WORKLET_CODE], { type: "application/javascript" }));
+      await micCtx.audioWorklet.addModule(blobUrl);
+      const workletNode = new AudioWorkletNode(micCtx, "fluencyos-pcm-capture");
+      workletNode.port.onmessage = (ev) => handleSamples(ev.data);
+      source.connect(workletNode);
+      workletNode.connect(silentGain);
+      URL.revokeObjectURL(blobUrl);
+      return {
+        mode: "worklet",
+        dispose: () => {
+          try {
+            workletNode.port.onmessage = null;
+            source.disconnect();
+            workletNode.disconnect();
+            silentGain.disconnect();
+          } catch {
+            // ignore cleanup errors
+          }
+        },
+      };
+    } catch {
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
+    }
+  }
+
+  const processor = micCtx.createScriptProcessor(4096, 1, 1);
+  processor.onaudioprocess = (ev) => handleSamples(ev.inputBuffer.getChannelData(0));
+  source.connect(processor);
+  processor.connect(silentGain);
+  return {
+    mode: "script-processor",
+    dispose: () => {
+      try {
+        processor.onaudioprocess = null;
+        source.disconnect();
+        processor.disconnect();
+        silentGain.disconnect();
+      } catch {
+        // ignore cleanup errors
+      }
+    },
+  };
+}
+
 export class LiveAudioPlayer {
   constructor() {
     this.ctx = null;
@@ -53,6 +147,8 @@ export class LiveAudioPlayer {
     this.nextTime = 0;
     this.activeSources = new Set();
     this.freqBuffer = null;
+    this.generation = 0;
+    this.blockedGen = -1;
   }
 
   ensureContext() {
@@ -74,7 +170,10 @@ export class LiveAudioPlayer {
     }
   }
 
-  playPcm24kBase64(base64Data) {
+  playPcm24kBase64(base64Data, turnGen = null) {
+    if (turnGen !== null && turnGen <= this.blockedGen) {
+      return;
+    }
     this.ensureContext();
     const binary = atob(base64Data);
     const bytes = new Uint8Array(binary.length);
@@ -83,6 +182,7 @@ export class LiveAudioPlayer {
     }
 
     const int16 = new Int16Array(bytes.buffer);
+    if (int16.length === 0) return;
     const float32 = new Float32Array(int16.length);
     for (let i = 0; i < int16.length; i += 1) {
       float32[i] = int16[i] / 32768;
@@ -96,7 +196,7 @@ export class LiveAudioPlayer {
     source.connect(this.analyser);
 
     const now = this.ctx.currentTime;
-    if (this.nextTime < now) {
+    if (this.nextTime < now || this.nextTime - now > 2.5) {
       this.nextTime = now + 0.02;
     }
     source.start(this.nextTime);
@@ -108,7 +208,11 @@ export class LiveAudioPlayer {
     };
   }
 
-  interrupt() {
+  interrupt(turnGen = null) {
+    this.generation += 1;
+    if (turnGen !== null) {
+      this.blockedGen = Math.max(this.blockedGen, turnGen);
+    }
     this.activeSources.forEach((src) => {
       try {
         src.stop();

@@ -14,6 +14,9 @@ export class FaceEyeContactTracker {
     this.eyeContactFrames = 0;
     this.noseHistory = [];
     this.stabilitySamples = [];
+    this.lastTimestampMs = 0;
+    this.lastAnalyzedAt = 0;
+    this.adaptiveIntervalMs = 125; // ~8 FPS target, backs off on slower devices
   }
 
   async init() {
@@ -51,17 +54,29 @@ export class FaceEyeContactTracker {
       !this.landmarker ||
       !videoElement ||
       videoElement.readyState < 2 ||
-      videoElement.videoWidth === 0
+      videoElement.videoWidth === 0 ||
+      (typeof document !== "undefined" && document.hidden)
     ) {
       return null;
     }
 
+    if (this.lastAnalyzedAt && timestampMs - this.lastAnalyzedAt < this.adaptiveIntervalMs) {
+      return null;
+    }
+    this.lastAnalyzedAt = timestampMs;
+
+    const monotonicTs = Math.max(this.lastTimestampMs + 1, Math.floor(timestampMs));
+    this.lastTimestampMs = monotonicTs;
+
+    const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
     let result;
     try {
-      result = this.landmarker.detectForVideo(videoElement, timestampMs);
+      result = this.landmarker.detectForVideo(videoElement, monotonicTs);
     } catch {
       return null;
     }
+    const elapsedMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
+    this.adaptiveIntervalMs = elapsedMs > 85 ? 250 : 125;
 
     this.totalFrames += 1;
     const landmarks = result?.faceLandmarks?.[0];
@@ -138,11 +153,13 @@ export class FaceEyeContactTracker {
       }
     }
 
-    let gazeHint = "Strong eye contact";
-    if (!headFacing) {
+    let gazeHint = "Strong eye contact (est.)";
+    if (horizSpan < 0.12 || vertSpan < 0.14) {
+      gazeHint = "Move slightly closer or improve lighting";
+    } else if (!headFacing) {
       gazeHint = "Keep your head centered toward the camera";
     } else if (!lookingAtCamera) {
-      gazeHint = "Eyes drifting away — look at the camera lens";
+      gazeHint = "Eyes drifting away — look toward the camera lens";
     }
 
     return {
@@ -189,6 +206,10 @@ export class FaceEyeContactTracker {
       }
       this.landmarker = null;
     }
+    this.noseHistory = [];
+    this.stabilitySamples = [];
+    this.lastTimestampMs = 0;
+    this.lastAnalyzedAt = 0;
     this.status = "idle";
   }
 }

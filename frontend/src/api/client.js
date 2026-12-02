@@ -1,5 +1,5 @@
 export function getApiBaseUrl() {
-  const envUrl = (import.meta.env.VITE_API_BASE_URL || "")
+  const envUrl = (import.meta.env?.VITE_API_BASE_URL || "")
     .trim()
     .replace(/\/+$/, "");
   if (envUrl) {
@@ -91,8 +91,13 @@ export const fetchAssessmentQuestions = () => request("/assessment/questions");
 export const submitAssessment = (payload) =>
   request("/assessment/submit", { method: "POST", body: JSON.stringify(payload) });
 
-export const fetchReadingPassage = (topic) =>
-  request(`/reading/passage${topic ? `?topic=${encodeURIComponent(topic)}` : ""}`);
+export const fetchReadingPassage = (topic, level) => {
+  const params = new URLSearchParams();
+  if (topic) params.set("topic", topic);
+  if (level && level !== "Auto") params.set("level", level);
+  const qs = params.toString();
+  return request(`/reading/passage${qs ? `?${qs}` : ""}`);
+};
 export const submitReadingSession = (payload) =>
   request("/reading/submit", { method: "POST", body: JSON.stringify(payload) });
 

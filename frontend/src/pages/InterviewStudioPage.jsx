@@ -21,7 +21,7 @@ import { getStoredToken, startInterviewSession } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import { FaceEyeContactTracker } from "../utils/faceTracker";
 import {
-  downsampleTo16kPcmBase64,
+  createMicPcmStreamer,
   getWebSocketBaseUrl,
   LiveAudioPlayer,
 } from "../utils/liveAudio";
@@ -64,6 +64,7 @@ export function InterviewStudioPage() {
   // Live call state
   const [inCall, setInCall] = useState(false);
   const [connecting, setConnecting] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
   const [finalizing, setFinalizing] = useState(false);
   const [sessionId, setSessionId] = useState(null);
   const [micMuted, setMicMuted] = useState(false);
@@ -101,11 +102,14 @@ export function InterviewStudioPage() {
   const faceTrackerRef = useRef(null);
   const faceIntervalRef = useRef(null);
   const frameIntervalRef = useRef(null);
+  const pingIntervalRef = useRef(null);
   const callTimerRef = useRef(null);
   const animRef = useRef(null);
   const micMutedRef = useRef(false);
   const camEnabledRef = useRef(true);
   const eyeTrackingRef = useRef(true);
+  const endingRef = useRef(false);
+  const reconnectCountRef = useRef(0);
 
   useEffect(() => {
     micMutedRef.current = micMuted;
@@ -131,8 +135,10 @@ export function InterviewStudioPage() {
   }, []);
 
   function cleanupMediaAndSocket() {
+    endingRef.current = true;
     if (animRef.current) cancelAnimationFrame(animRef.current);
     if (frameIntervalRef.current) clearInterval(frameIntervalRef.current);
+    if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
     if (faceIntervalRef.current) clearInterval(faceIntervalRef.current);
     if (callTimerRef.current) clearInterval(callTimerRef.current);
     if (faceTrackerRef.current) {
@@ -141,7 +147,11 @@ export function InterviewStudioPage() {
     }
     if (processorRef.current) {
       try {
-        processorRef.current.disconnect();
+        if (typeof processorRef.current.dispose === "function") {
+          processorRef.current.dispose();
+        } else {
+          processorRef.current.disconnect();
+        }
       } catch {
         // ignore
       }
@@ -188,10 +198,227 @@ export function InterviewStudioPage() {
     }
   }
 
+  function openCallSocket(targetSessionId, mediaStream) {
+    const token = getStoredToken();
+    const wsBase = getWebSocketBaseUrl();
+    const wsUrl = `${wsBase}/interview/live-ws?session_id=${encodeURIComponent(
+      targetSessionId
+    )}&token=${encodeURIComponent(token)}&voice=${encodeURIComponent(voice)}`;
+
+    const ws = new WebSocket(wsUrl);
+    wsRef.current = ws;
+
+    ws.onopen = async () => {
+      setReconnecting(false);
+      // Setup 16kHz PCM mic streaming using off-thread AudioWorklet (ScriptProcessor fallback)
+      const micCtx = micCtxRef.current || new (window.AudioContext || window.webkitAudioContext)();
+      micCtxRef.current = micCtx;
+      if (micCtx.state === "suspended") {
+        micCtx.resume().catch(() => {});
+      }
+      if (processorRef.current?.dispose) {
+        processorRef.current.dispose();
+      }
+      processorRef.current = await createMicPcmStreamer(micCtx, mediaStream, {
+        onRmsLevel: (lvl) => setMicLevel(micMutedRef.current ? 0 : lvl),
+        onPcm16Base64: (b64) => {
+          if (micMutedRef.current || ws.readyState !== WebSocket.OPEN) return;
+          ws.send(JSON.stringify({ type: "audio", data: b64 }));
+        },
+      });
+
+      if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
+      pingIntervalRef.current = setInterval(() => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: "ping" }));
+        }
+      }, 20000);
+
+      if (frameIntervalRef.current) clearInterval(frameIntervalRef.current);
+      const snapCanvas = document.createElement("canvas");
+      snapCanvas.width = 320;
+      snapCanvas.height = 180;
+      const snapCtx = snapCanvas.getContext("2d");
+      frameIntervalRef.current = setInterval(() => {
+        if (
+          document.hidden ||
+          !camEnabledRef.current ||
+          !userVideoRef.current ||
+          ws.readyState !== WebSocket.OPEN ||
+          userVideoRef.current.readyState < 2
+        ) {
+          return;
+        }
+        snapCtx.drawImage(userVideoRef.current, 0, 0, 320, 180);
+        const dataUrl = snapCanvas.toDataURL("image/jpeg", 0.6);
+        const b64 = dataUrl.split(",")[1];
+        if (b64) {
+          ws.send(JSON.stringify({ type: "video", data: b64 }));
+        }
+      }, 3000);
+
+      if (!callTimerRef.current) {
+        callTimerRef.current = setInterval(() => {
+          setCallSeconds((prev) => prev + 1);
+        }, 1000);
+      }
+
+      if (eyeTrackingRef.current && !faceTrackerRef.current) {
+        const tracker = new FaceEyeContactTracker();
+        faceTrackerRef.current = tracker;
+        setFaceStats((prev) => ({
+          ...prev,
+          status: "loading",
+          gazeHint: "Loading eye-contact tracker...",
+        }));
+        tracker.init().then((ok) => {
+          if (!ok) {
+            setFaceStats((prev) => ({
+              ...prev,
+              status: "unavailable",
+              gazeHint: "Eye-contact tracker unavailable offline",
+            }));
+            return;
+          }
+          setFaceStats((prev) => ({ ...prev, status: "active" }));
+          let tickCounter = 0;
+          let busyFrame = false;
+          faceIntervalRef.current = setInterval(() => {
+            if (
+              busyFrame ||
+              document.hidden ||
+              !camEnabledRef.current ||
+              !eyeTrackingRef.current ||
+              !userVideoRef.current
+            ) {
+              return;
+            }
+            busyFrame = true;
+            const metrics = tracker.analyzeFrame(userVideoRef.current, performance.now());
+            busyFrame = false;
+            if (!metrics) return;
+            setFaceStats({
+              status: "active",
+              lookingAtCamera: metrics.lookingAtCamera,
+              eyeContactPct: metrics.eyeContactPct,
+              facePresentPct: metrics.facePresentPct,
+              headStabilityPct: metrics.headStabilityPct,
+              gazeHint: metrics.gazeHint,
+            });
+            tickCounter += 1;
+            const activeSock = wsRef.current;
+            if (tickCounter % 12 === 0 && activeSock && activeSock.readyState === WebSocket.OPEN) {
+              activeSock.send(
+                JSON.stringify({
+                  type: "vision_metrics",
+                  looking_at_camera: metrics.lookingAtCamera,
+                  face_present: metrics.facePresent,
+                  eye_contact_pct: metrics.eyeContactPct,
+                  face_present_pct: metrics.facePresentPct,
+                  head_stability_pct: metrics.headStabilityPct,
+                  gaze_hint: metrics.gazeHint,
+                })
+              );
+            }
+          }, 125);
+        });
+      }
+    };
+
+    let aiCurrentTurn = "";
+    let userCurrentTurn = "";
+
+    ws.onmessage = (event) => {
+      const msg = JSON.parse(event.data);
+      if (msg.type === "ready") {
+        setConnecting(false);
+        setReconnecting(false);
+      } else if (msg.type === "pong") {
+        // heartbeat ack
+      } else if (msg.type === "audio" && msg.data) {
+        playerRef.current?.playPcm24kBase64(msg.data, msg.turn_gen ?? null);
+      } else if (msg.type === "interrupted") {
+        playerRef.current?.interrupt(msg.turn_gen ?? null);
+      } else if (msg.type === "ai_transcript" && msg.text) {
+        if (userCurrentTurn.trim()) {
+          const finalizedUser = userCurrentTurn.trim();
+          setTranscriptFeed((prev) => [...prev, { role: "you", text: finalizedUser }]);
+          userCurrentTurn = "";
+          setUserCaption("");
+        }
+        aiCurrentTurn += msg.text;
+        setAiCaption(aiCurrentTurn);
+      } else if (msg.type === "user_transcript" && msg.text) {
+        if (aiCurrentTurn.trim()) {
+          const finalizedAi = aiCurrentTurn.trim();
+          setTranscriptFeed((prev) => [...prev, { role: "interviewer", text: finalizedAi }]);
+          aiCurrentTurn = "";
+        }
+        userCurrentTurn += msg.text;
+        setUserCaption(userCurrentTurn);
+      } else if (msg.type === "turn_complete") {
+        if (aiCurrentTurn.trim()) {
+          const finalizedAi = aiCurrentTurn.trim();
+          setTranscriptFeed((prev) => [...prev, { role: "interviewer", text: finalizedAi }]);
+          aiCurrentTurn = "";
+        }
+      } else if (msg.type === "timeout") {
+        setError(msg.message || "Call duration limit reached; finalizing evaluation...");
+        handleEndCall();
+      } else if (msg.type === "finalized") {
+        cleanupMediaAndSocket();
+        if (document.fullscreenElement) {
+          document.exitFullscreen().catch(() => {});
+        }
+        setInCall(false);
+        setFinalizing(false);
+        navigate(`/evaluation?session=${encodeURIComponent(msg.session_id)}`);
+      } else if (msg.type === "error") {
+        setError(msg.message || "Live interview stream encountered an error.");
+        setConnecting(false);
+        setReconnecting(false);
+      }
+    };
+
+    ws.onerror = () => {
+      if (!endingRef.current && reconnectCountRef.current < 1) {
+        setError("Temporary network drop; attempting to reconnect...");
+      } else {
+        setError("WebSocket connection error. Check your network and backend availability.");
+      }
+      setConnecting(false);
+    };
+
+    ws.onclose = (ev) => {
+      if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
+      setConnecting(false);
+      if (
+        !endingRef.current &&
+        ev.code !== 1000 &&
+        ev.code !== 4001 &&
+        ev.code !== 4003 &&
+        ev.code !== 4004 &&
+        ev.code !== 4009 &&
+        reconnectCountRef.current < 1
+      ) {
+        reconnectCountRef.current += 1;
+        setReconnecting(true);
+        setTimeout(() => {
+          if (!endingRef.current && streamRef.current) {
+            openCallSocket(targetSessionId, streamRef.current);
+          }
+        }, 1200);
+      }
+    };
+  }
+
   async function startLiveCall(e) {
     e.preventDefault();
+    endingRef.current = false;
+    reconnectCountRef.current = 0;
     setError("");
     setConnecting(true);
+    setReconnecting(false);
     setAiCaption("Connecting to live video interviewer...");
     setUserCaption("");
     setTranscriptFeed([]);
@@ -255,7 +482,7 @@ export function InterviewStudioPage() {
         }
       }, 80);
 
-      // 3. Start avatar animation loop (player AudioContext already unlocked synchronously on tap)
+      // 3. Start avatar animation loop
       const tickAvatar = () => {
         if (playerRef.current) {
           setIsAiSpeaking(playerRef.current.isSpeaking());
@@ -265,191 +492,8 @@ export function InterviewStudioPage() {
       };
       animRef.current = requestAnimationFrame(tickAvatar);
 
-      // 4. Open bidirectional WebSocket to FastAPI -> Gemini Live
-      const token = getStoredToken();
-      const wsBase = getWebSocketBaseUrl();
-      const wsUrl = `${wsBase}/interview/live-ws?session_id=${encodeURIComponent(
-        created.session_id
-      )}&token=${encodeURIComponent(token)}&voice=${encodeURIComponent(voice)}`;
-
-      const ws = new WebSocket(wsUrl);
-      wsRef.current = ws;
-
-      ws.onopen = () => {
-        // Setup 16kHz PCM mic streaming using pre-unlocked AudioContext
-        const micCtx = micCtxRef.current || new (window.AudioContext || window.webkitAudioContext)();
-        micCtxRef.current = micCtx;
-        if (micCtx.state === "suspended") {
-          micCtx.resume().catch(() => {});
-        }
-        const source = micCtx.createMediaStreamSource(mediaStream);
-        const processor = micCtx.createScriptProcessor(4096, 1, 1);
-        processorRef.current = processor;
-
-        let lastUiLevelTs = 0;
-        processor.onaudioprocess = (ev) => {
-          const float32 = ev.inputBuffer.getChannelData(0);
-          const now = performance.now();
-          if (now - lastUiLevelTs > 90) {
-            lastUiLevelTs = now;
-            if (micMutedRef.current) {
-              setMicLevel(0);
-            } else {
-              let sumSq = 0;
-              for (let i = 0; i < float32.length; i += 8) {
-                sumSq += float32[i] * float32[i];
-              }
-              const rms = Math.sqrt(sumSq / Math.max(1, float32.length / 8));
-              setMicLevel(Math.min(1, rms * 6.5));
-            }
-          }
-          if (micMutedRef.current || ws.readyState !== WebSocket.OPEN) return;
-          const b64 = downsampleTo16kPcmBase64(float32, micCtx.sampleRate);
-          ws.send(JSON.stringify({ type: "audio", data: b64 }));
-        };
-
-        // Connect through zero-gain sink so ScriptProcessor fires without local feedback
-        const silentGain = micCtx.createGain();
-        silentGain.gain.value = 0;
-        source.connect(processor);
-        processor.connect(silentGain);
-        silentGain.connect(micCtx.destination);
-
-        // Send compact webcam JPEG frame every 3s for visual presence
-        const snapCanvas = document.createElement("canvas");
-        snapCanvas.width = 320;
-        snapCanvas.height = 180;
-        const snapCtx = snapCanvas.getContext("2d");
-        frameIntervalRef.current = setInterval(() => {
-          if (
-            !camEnabledRef.current ||
-            !userVideoRef.current ||
-            ws.readyState !== WebSocket.OPEN ||
-            userVideoRef.current.readyState < 2
-          ) {
-            return;
-          }
-          snapCtx.drawImage(userVideoRef.current, 0, 0, 320, 180);
-          const dataUrl = snapCanvas.toDataURL("image/jpeg", 0.6);
-          const b64 = dataUrl.split(",")[1];
-          if (b64) {
-            ws.send(JSON.stringify({ type: "video", data: b64 }));
-          }
-        }, 3000);
-
-        callTimerRef.current = setInterval(() => {
-          setCallSeconds((prev) => prev + 1);
-        }, 1000);
-
-        // Start free client-side MediaPipe Face & Eye-Contact tracking (~8 FPS)
-        if (eyeTrackingRef.current) {
-          const tracker = new FaceEyeContactTracker();
-          faceTrackerRef.current = tracker;
-          setFaceStats((prev) => ({
-            ...prev,
-            status: "loading",
-            gazeHint: "Loading eye-contact tracker...",
-          }));
-          tracker.init().then((ok) => {
-            if (!ok) {
-              setFaceStats((prev) => ({
-                ...prev,
-                status: "unavailable",
-                gazeHint: "Eye-contact tracker unavailable offline",
-              }));
-              return;
-            }
-            setFaceStats((prev) => ({ ...prev, status: "active" }));
-            let tickCounter = 0;
-            faceIntervalRef.current = setInterval(() => {
-              if (!camEnabledRef.current || !eyeTrackingRef.current || !userVideoRef.current) {
-                return;
-              }
-              const metrics = tracker.analyzeFrame(userVideoRef.current, performance.now());
-              if (!metrics) return;
-              setFaceStats({
-                status: "active",
-                lookingAtCamera: metrics.lookingAtCamera,
-                eyeContactPct: metrics.eyeContactPct,
-                facePresentPct: metrics.facePresentPct,
-                headStabilityPct: metrics.headStabilityPct,
-                gazeHint: metrics.gazeHint,
-              });
-              tickCounter += 1;
-              if (tickCounter % 12 === 0 && ws.readyState === WebSocket.OPEN) {
-                ws.send(
-                  JSON.stringify({
-                    type: "vision_metrics",
-                    looking_at_camera: metrics.lookingAtCamera,
-                    face_present: metrics.facePresent,
-                    eye_contact_pct: metrics.eyeContactPct,
-                    face_present_pct: metrics.facePresentPct,
-                    head_stability_pct: metrics.headStabilityPct,
-                    gaze_hint: metrics.gazeHint,
-                  })
-                );
-              }
-            }, 125);
-          });
-        }
-      };
-
-      let aiCurrentTurn = "";
-      let userCurrentTurn = "";
-
-      ws.onmessage = (event) => {
-        const msg = JSON.parse(event.data);
-        if (msg.type === "ready") {
-          setConnecting(false);
-        } else if (msg.type === "audio" && msg.data) {
-          playerRef.current?.playPcm24kBase64(msg.data);
-        } else if (msg.type === "interrupted") {
-          playerRef.current?.interrupt();
-        } else if (msg.type === "ai_transcript" && msg.text) {
-          if (userCurrentTurn.trim()) {
-            const finalizedUser = userCurrentTurn.trim();
-            setTranscriptFeed((prev) => [...prev, { role: "you", text: finalizedUser }]);
-            userCurrentTurn = "";
-            setUserCaption("");
-          }
-          aiCurrentTurn += msg.text;
-          setAiCaption(aiCurrentTurn);
-        } else if (msg.type === "user_transcript" && msg.text) {
-          if (aiCurrentTurn.trim()) {
-            const finalizedAi = aiCurrentTurn.trim();
-            setTranscriptFeed((prev) => [...prev, { role: "interviewer", text: finalizedAi }]);
-            aiCurrentTurn = "";
-          }
-          userCurrentTurn += msg.text;
-          setUserCaption(userCurrentTurn);
-        } else if (msg.type === "turn_complete") {
-          if (aiCurrentTurn.trim()) {
-            const finalizedAi = aiCurrentTurn.trim();
-            setTranscriptFeed((prev) => [...prev, { role: "interviewer", text: finalizedAi }]);
-            aiCurrentTurn = "";
-          }
-        } else if (msg.type === "finalized") {
-          cleanupMediaAndSocket();
-          if (document.fullscreenElement) {
-            document.exitFullscreen().catch(() => {});
-          }
-          setInCall(false);
-          setFinalizing(false);
-          navigate(`/evaluation?session=${encodeURIComponent(msg.session_id)}`);
-        } else if (msg.type === "error") {
-          setError(msg.message || "Live interview stream encountered an error.");
-          setConnecting(false);
-        }
-      };
-
-      ws.onerror = () => {
-        setError("WebSocket connection error. Check that the backend server is running.");
-        setConnecting(false);
-      };
-
-      ws.onclose = () => {
-        setConnecting(false);
-      };
+      // 4. Open bidirectional WebSocket with reconnect & heartbeat
+      openCallSocket(created.session_id, mediaStream);
     } catch (err) {
       setError(err.message || "Could not start live video interview (check mic/camera permissions).");
       setConnecting(false);
@@ -478,6 +522,7 @@ export function InterviewStudioPage() {
   }
 
   function handleEndCall() {
+    endingRef.current = true;
     setFinalizing(true);
     const visionSummary = faceTrackerRef.current ? faceTrackerRef.current.getSummary() : null;
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
@@ -575,10 +620,12 @@ export function InterviewStudioPage() {
               statusText={
                 finalizing
                   ? "Saving & evaluating interview..."
+                  : reconnecting
+                  ? "Reconnecting live voice..."
                   : connecting
                   ? "Connecting live voice..."
                   : isAiSpeaking
-                  ? "Speaking (interrupt anytime)"
+                  ? "AI Speaking (interrupt anytime)"
                   : micMuted
                   ? "Mic muted"
                   : "Listening — speak naturally"

@@ -16,17 +16,31 @@ import app.models  # noqa: F401  # Ensure all SQLAlchemy models are registered b
 
 
 def _ensure_additive_columns() -> None:
-    """Safely add new nullable/defaulted columns when upgrading an existing SQLite DB."""
+    """Safely add new nullable/defaulted columns and indexes on existing SQLite/Postgres DBs."""
     inspector = inspect(engine)
+    dialect_name = engine.dialect.name
     if "speaking_sessions" in inspector.get_table_names():
         cols = {c["name"] for c in inspector.get_columns("speaking_sessions")}
         if "word_selection_feedback" not in cols:
+            col_ddl = (
+                "JSONB NOT NULL DEFAULT '[]'::jsonb"
+                if dialect_name == "postgresql"
+                else "TEXT NOT NULL DEFAULT '[]'"
+            )
             with engine.begin() as conn:
                 conn.execute(
                     text(
-                        "ALTER TABLE speaking_sessions ADD COLUMN word_selection_feedback TEXT NOT NULL DEFAULT '[]'"
+                        f"ALTER TABLE speaking_sessions ADD COLUMN word_selection_feedback {col_ddl}"
                     )
                 )
+
+    for table in Base.metadata.tables.values():
+        if table.name not in inspector.get_table_names():
+            continue
+        existing_indexes = {idx["name"] for idx in inspector.get_indexes(table.name) if idx.get("name")}
+        for idx in table.indexes:
+            if idx.name not in existing_indexes:
+                idx.create(bind=engine, checkfirst=True)
 
 
 @asynccontextmanager

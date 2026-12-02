@@ -19,10 +19,11 @@ router = APIRouter()
 @router.get("/passage", response_model=ReadingPassageResponse)
 async def get_reading_passage(
     topic: Optional[str] = Query(default=None),
+    level: Optional[str] = Query(default=None),
     current_user: User = Depends(get_current_user),
 ) -> ReadingPassageResponse:
     return await phase3_service.generate_reading_passage(
-        user=current_user, topic_override=topic
+        user=current_user, topic_override=topic, level_override=level
     )
 
 

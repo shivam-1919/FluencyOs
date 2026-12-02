@@ -144,9 +144,9 @@ export function AnalyticsPage() {
             ["Words Spoken", overview?.today_summary?.words_spoken_today ?? 0],
             ["Word Selection Notes", overview?.today_summary?.word_selection_notes_today ?? 0],
           ].map(([label, val]) => (
-            <div key={label} className="rounded-xl border border-white/10 bg-[#090D18]/70 p-3">
+            <div key={label} className="rounded-xl border border-[#25334C] bg-[#090D18]/70 p-3">
               <div className="text-[11px] text-[#94A3B8]">{label}</div>
-              <div className="font-display mt-1 text-lg font-bold text-[#60A5FA]">{val}</div>
+              <div className="font-display mt-1 text-lg font-bold tabular-nums text-[#60A5FA]">{val}</div>
             </div>
           ))}
         </div>
@@ -155,34 +155,46 @@ export function AnalyticsPage() {
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card>
           <CardHeader title="Study Minutes & Hesitations" subtitle={`${period} window`} />
-          <div className="h-60 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={overview?.trend || []}>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.12)" />
-                <XAxis dataKey="label" stroke="#94A3B8" fontSize={11} />
-                <YAxis stroke="#94A3B8" fontSize={11} />
-                <Tooltip />
-                <Bar dataKey="minutes" name="Minutes" fill="#60A5FA" radius={[6, 6, 0, 0]} />
-                <Bar dataKey="hesitation_events" name="Hesitations" fill="#FBBF24" radius={[6, 6, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
+          {(overview?.trend || []).some((p) => (p.minutes || 0) > 0 || (p.hesitation_events || 0) > 0) ? (
+            <div className="h-60 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={overview?.trend || []}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.12)" />
+                  <XAxis dataKey="label" stroke="#94A3B8" fontSize={11} />
+                  <YAxis stroke="#94A3B8" fontSize={11} />
+                  <Tooltip />
+                  <Bar dataKey="minutes" name="Minutes" fill="#60A5FA" radius={[6, 6, 0, 0]} />
+                  <Bar dataKey="hesitation_events" name="Hesitations" fill="#FBBF24" radius={[6, 6, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          ) : (
+            <div className="flex h-60 items-center justify-center rounded-xl border border-dashed border-[#25334C] bg-[#090D18]/40 px-4 text-center text-sm text-[#94A3B8]">
+              No study minutes or hesitation logs recorded in this {period} window yet. Complete a Reading, Speaking, or Quiz session to populate your trend.
+            </div>
+          )}
         </Card>
 
         <Card>
           <CardHeader title="Fluency & Interview Trend" subtitle="Separate real curves" />
-          <div className="h-60 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={overview?.trend || []}>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.12)" />
-                <XAxis dataKey="label" stroke="#94A3B8" fontSize={11} />
-                <YAxis domain={[0, 100]} stroke="#94A3B8" fontSize={11} />
-                <Tooltip />
-                <Line type="monotone" dataKey="fluency_score" name="Fluency" stroke="#A78BFA" strokeWidth={2} connectNulls />
-                <Line type="monotone" dataKey="interview_score" name="Interview" stroke="#4ADE80" strokeWidth={2} connectNulls />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
+          {(overview?.trend || []).some((p) => p.fluency_score != null || p.interview_score != null) ? (
+            <div className="h-60 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={overview?.trend || []}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.12)" />
+                  <XAxis dataKey="label" stroke="#94A3B8" fontSize={11} />
+                  <YAxis domain={[0, 100]} stroke="#94A3B8" fontSize={11} />
+                  <Tooltip />
+                  <Line type="monotone" dataKey="fluency_score" name="Fluency" stroke="#A78BFA" strokeWidth={2} connectNulls />
+                  <Line type="monotone" dataKey="interview_score" name="Interview" stroke="#4ADE80" strokeWidth={2} connectNulls />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          ) : (
+            <div className="flex h-60 items-center justify-center rounded-xl border border-dashed border-[#25334C] bg-[#090D18]/40 px-4 text-center text-sm text-[#94A3B8]">
+              No graded Speaking or Interview scores recorded in this {period} window yet. Curves appear once real sessions are completed.
+            </div>
+          )}
         </Card>
       </div>
 

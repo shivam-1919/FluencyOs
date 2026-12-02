@@ -6,6 +6,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     JSON,
     String,
@@ -108,6 +109,7 @@ class LearnerProfile(Base):
 
 class DailyTaskItem(Base):
     __tablename__ = "daily_tasks"
+    __table_args__ = (Index("ix_daily_tasks_user_date", "user_id", "task_date"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     user_id: Mapped[int] = mapped_column(
@@ -156,6 +158,7 @@ class InterviewTarget(Base):
 
 class StudyLog(Base):
     __tablename__ = "study_logs"
+    __table_args__ = (Index("ix_study_logs_user_date", "user_id", "log_date"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(
