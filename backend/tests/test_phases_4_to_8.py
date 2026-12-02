@@ -241,6 +241,12 @@ class Phases4To8RegressionTests(unittest.TestCase):
             with self.assertRaises(ProviderUnavailableError):
                 asyncio.run(provider.generate_text("Say hello"))
 
+    def test_health_supports_get_and_head(self) -> None:
+        self.assertEqual(self.client.get("/health").status_code, 200)
+        self.assertEqual(self.client.head("/health").status_code, 200)
+        self.assertEqual(self.client.get("/api/v1/health").status_code, 200)
+        self.assertEqual(self.client.head("/api/v1/health").status_code, 200)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -75,6 +75,10 @@ def create_app() -> FastAPI:
 
     app.include_router(api_router, prefix="/api/v1")
 
+    @app.api_route("/health", methods=["GET", "HEAD"], include_in_schema=False)
+    def root_health() -> dict:
+        return {"status": "ok"}
+
     static_env = os.getenv("FLUENCYOS_STATIC_DIR", "").strip()
     static_dir = Path(static_env) if static_env else Path(__file__).resolve().parents[1] / "static"
     if static_dir.is_dir() and (static_dir / "index.html").is_file():

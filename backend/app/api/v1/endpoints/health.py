@@ -9,7 +9,7 @@ from app.services.ai_provider import get_ai_provider
 router = APIRouter()
 
 
-@router.get("/health")
+@router.api_route("/health", methods=["GET", "HEAD"])
 def health_check(db: Session = Depends(get_db)) -> dict:
     settings = get_settings()
     provider_status = get_ai_provider(settings).status()
