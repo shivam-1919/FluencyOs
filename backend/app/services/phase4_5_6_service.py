@@ -17,6 +17,7 @@ from app.models.learning import (
 )
 from app.models.user import User
 from app.schemas.phase4_5_6 import (
+    ConversationMessageRequest,
     ConversationMessageResponse,
     ConversationSessionOut,
     ConversationStartRequest,
