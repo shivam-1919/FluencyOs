@@ -39,14 +39,14 @@ export function AppShell({ children, health }) {
 
   return (
     <div className="app-ambient-bg min-h-dvh text-[#F8FAFC] lg:grid lg:grid-cols-[268px_minmax(0,1fr)]">
-      {/* Desktop Left Sidebar */}
+      {/* Desktop Left Sidebar (#0C1220 per FluencyOS Design System) */}
       <aside
         aria-label="Primary Sidebar"
-        className="hidden border-r border-violet-400/15 bg-[#09071A]/95 lg:sticky lg:top-0 lg:flex lg:h-dvh lg:flex-col"
+        className="hidden border-r border-[#25334C] bg-[#0C1220] lg:sticky lg:top-0 lg:flex lg:h-dvh lg:flex-col"
       >
-        <div className="flex items-center gap-3 border-b border-violet-400/15 px-5 py-5">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-[#7C3AED] to-[#22D3EE] shadow-lg shadow-violet-500/25">
-            <Sparkles className="h-5 w-5 text-white" aria-hidden="true" />
+        <div className="flex items-center gap-3 border-b border-[#25334C] px-5 py-5">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-[#60A5FA] to-[#A78BFA] shadow-lg shadow-[#60A5FA]/20">
+            <Sparkles className="h-5 w-5 text-[#090D18]" aria-hidden="true" />
           </div>
           <div className="min-w-0">
             <div className="font-display text-lg font-bold tracking-tight text-[#F8FAFC]">
@@ -167,11 +167,11 @@ export function AppShell({ children, health }) {
 
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-col pb-24 lg:pb-8">
-        <header className="sticky top-0 z-20 border-b border-violet-400/15 bg-[#070614]/88 pt-[env(safe-area-inset-top,0px)] backdrop-blur-xl">
+        <header className="sticky top-0 z-20 border-b border-[#25334C] bg-[#090D18]/90 pt-[env(safe-area-inset-top,0px)] backdrop-blur-md">
           <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
             <div className="flex min-w-0 items-center gap-3">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#7C3AED] to-[#22D3EE] shadow-md shadow-violet-500/25 lg:hidden">
-                <Sparkles className="h-4 w-4 text-white" aria-hidden="true" />
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#60A5FA] to-[#A78BFA] shadow-md shadow-[#60A5FA]/20 lg:hidden">
+                <Sparkles className="h-4 w-4 text-[#090D18]" aria-hidden="true" />
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
@@ -225,10 +225,10 @@ export function AppShell({ children, health }) {
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation (Pic 1 App Tab Bar with Safe Area Insets) */}
+      {/* Mobile Bottom Navigation (Safe Area Insets & 44px+ Touch Targets) */}
       <nav
         aria-label="Mobile Navigation"
-        className="fixed inset-x-0 bottom-0 z-30 border-t border-violet-400/20 bg-[#09071B]/95 px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom,0px))] backdrop-blur-xl lg:hidden"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-[#25334C] bg-[#0C1220]/95 px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom,0px))] backdrop-blur-md lg:hidden"
       >
         <ul className="grid grid-cols-5 gap-1">
           {primaryMobileModules.map((mod) => (
@@ -238,9 +238,9 @@ export function AppShell({ children, health }) {
                 end={mod.route === "/"}
                 onClick={() => setMobileMenuOpen(false)}
                 className={({ isActive }) =>
-                  `flex min-h-[44px] flex-col items-center justify-center gap-1 rounded-2xl py-1.5 text-[11px] font-medium transition-colors ${
+                  `flex min-h-[44px] flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium transition-colors ${
                     isActive
-                      ? "bg-[#7C3AED]/25 text-[#A78BFA] shadow-inner shadow-violet-500/20"
+                      ? "bg-[#60A5FA]/15 text-[#60A5FA]"
                       : "text-[#94A3B8] hover:text-[#F8FAFC]"
                   }`
                 }
@@ -256,9 +256,9 @@ export function AppShell({ children, health }) {
               onClick={() => setMobileMenuOpen((prev) => !prev)}
               aria-expanded={mobileMenuOpen}
               aria-controls="mobile-all-modules"
-              className={`flex min-h-[44px] w-full flex-col items-center justify-center gap-1 rounded-2xl py-1.5 text-[11px] font-medium transition-colors ${
+              className={`flex min-h-[44px] w-full flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium transition-colors ${
                 mobileMenuOpen
-                  ? "bg-cyan-400/20 text-cyan-300"
+                  ? "bg-[#A78BFA]/20 text-[#A78BFA]"
                   : "text-[#94A3B8] hover:text-[#F8FAFC]"
               }`}
             >
@@ -278,7 +278,7 @@ export function AppShell({ children, health }) {
           aria-label="All FluencyOS Modules"
           className="fixed inset-0 z-40 flex flex-col justify-end bg-black/60 backdrop-blur-sm lg:hidden"
         >
-          <div className="max-h-[78dvh] overflow-y-auto rounded-t-3xl border-t border-white/[0.1] bg-[#0F1629] p-5 pb-24">
+          <div className="max-h-[78dvh] overflow-y-auto rounded-t-3xl border-t border-[#25334C] bg-[#0C1220] p-5 pb-24">
             <div className="mb-4 flex items-center justify-between">
               <div>
                 <h2 className="font-display text-base font-bold text-[#F8FAFC]">

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { AlertTriangle, ClipboardCheck, Clock, Eye, MessageSquare, Sparkles } from "lucide-react";
+import { AlertCircle, AlertTriangle, ClipboardCheck, Clock, Eye, MessageSquare, Sparkles } from "lucide-react";
 import { fetchInterviewDetail, fetchInterviewHistory } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import { Badge } from "../components/ui/Badge";
@@ -21,6 +21,7 @@ export function EvaluationPage() {
   const [history, setHistory] = useState([]);
   const [selected, setSelected] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -29,6 +30,7 @@ export function EvaluationPage() {
     }
     async function load() {
       setLoading(true);
+      setError("");
       try {
         const list = await fetchInterviewHistory();
         setHistory(list);
@@ -38,6 +40,8 @@ export function EvaluationPage() {
         } else if (list.length > 0) {
           setSelected(list[0]);
         }
+      } catch (err) {
+        setError(err.message || "Unable to load interview evaluations.");
       } finally {
         setLoading(false);
       }
@@ -57,6 +61,12 @@ export function EvaluationPage() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
+      {error && (
+        <div role="alert" className="flex items-center gap-2 rounded-2xl border border-[#FBBF24]/40 bg-[#FBBF24]/10 px-4 py-3 text-xs text-[#FBBF24]">
+          <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{error}</span>
+        </div>
+      )}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <Card className="lg:col-span-1">
           <CardHeader
@@ -120,33 +130,33 @@ export function EvaluationPage() {
                 />
 
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                  <div className="rounded-xl border border-white/10 bg-[#090D18]/70 p-3">
+                  <div className="rounded-xl border border-[#25334C] bg-[#090D18]/80 p-3">
                     <div className="text-[11px] text-[#94A3B8]">Overall Score</div>
-                    <div className="font-display text-xl font-bold text-cyan-300">
+                    <div className="font-display tabular-nums text-xl font-bold text-[#60A5FA]">
                       {selected.overall_score ?? "—"}/100
                     </div>
                   </div>
-                  <div className="rounded-xl border border-white/10 bg-[#090D18]/70 p-3">
+                  <div className="rounded-xl border border-[#25334C] bg-[#090D18]/80 p-3">
                     <div className="text-[11px] text-[#94A3B8]">Technical [Est]</div>
-                    <div className="font-display text-xl font-bold text-[#A78BFA]">
+                    <div className="font-display tabular-nums text-xl font-bold text-[#A78BFA]">
                       {selected.technical_score ?? "—"}/100
                     </div>
                   </div>
-                  <div className="rounded-xl border border-white/10 bg-[#090D18]/70 p-3">
+                  <div className="rounded-xl border border-[#25334C] bg-[#090D18]/80 p-3">
                     <div className="text-[11px] text-[#94A3B8]">Communication [Est]</div>
-                    <div className="font-display text-xl font-bold text-[#4ADE80]">
+                    <div className="font-display tabular-nums text-xl font-bold text-[#4ADE80]">
                       {selected.communication_score ?? "—"}/100
                     </div>
                   </div>
-                  <div className="rounded-xl border border-white/10 bg-[#090D18]/70 p-3">
+                  <div className="rounded-xl border border-[#25334C] bg-[#090D18]/80 p-3">
                     <div className="text-[11px] text-[#94A3B8]">Times Stuck / Fillers</div>
-                    <div className="font-display text-xl font-bold text-[#FBBF24]">
+                    <div className="font-display tabular-nums text-xl font-bold text-[#FBBF24]">
                       {measuredTotals.total_hesitations ?? 0} / {measuredTotals.total_fillers ?? 0}
                     </div>
                   </div>
                 </div>
 
-                {/* Pic 3 Inspired Score Stepper + Speech Pace Tick Meter */}
+                {/* Score Stepper + Speech Pace Tick Meter (#090D18 / #1B263B Tokens) */}
                 {(() => {
                   const ov = selected.overall_score ?? 0;
                   const tech = selected.technical_score ?? 0;
@@ -158,11 +168,11 @@ export function EvaluationPage() {
                   const bandText =
                     ov >= 80 ? "Strong (C1+)" : ov >= 65 ? "Proficient (B2)" : ov >= 45 ? "Developing (B1)" : "Needs Work (A2)";
                   return (
-                    <div className="mt-4 space-y-4 rounded-2xl border border-violet-400/20 bg-[#0A081C]/80 p-4">
+                    <div className="mt-4 space-y-4 rounded-2xl border border-[#25334C] bg-[#0C1220] p-4">
                       {/* Level Stepper (A1 -> A2 -> B1 -> Score -> C1 -> C2) */}
                       <div className="flex items-center justify-between gap-2 text-[11px]">
                         <span className="font-semibold text-[#F8FAFC]">Band: {bandText}</span>
-                        <span className="text-cyan-300 font-semibold">{ov}% overall</span>
+                        <span className="tabular-nums font-semibold text-[#60A5FA]">{ov}% overall</span>
                       </div>
                       <div className="flex items-center justify-between gap-1 text-[10px]">
                         {["A1", "A2", "B1", `${ov}%`, "C1", "C2"].map((step, i) => {
@@ -171,12 +181,12 @@ export function EvaluationPage() {
                           return (
                             <div key={step} className="flex flex-1 flex-col items-center gap-1">
                               <span
-                                className={`flex items-center justify-center rounded-full font-semibold ${
+                                className={`flex items-center justify-center rounded-full tabular-nums font-semibold ${
                                   isScore
-                                    ? "h-8 w-8 border-2 border-violet-400 bg-violet-500/25 text-white"
+                                    ? "h-8 w-8 border-2 border-[#60A5FA] bg-[#60A5FA]/20 text-[#F8FAFC]"
                                     : reached
-                                    ? "h-6 w-6 bg-violet-500/25 text-violet-200"
-                                    : "h-6 w-6 border border-white/15 text-[#94A3B8]"
+                                    ? "h-6 w-6 bg-[#A78BFA]/20 text-[#A78BFA]"
+                                    : "h-6 w-6 border border-[#25334C] text-[#94A3B8]"
                                 }`}
                               >
                                 {isScore ? `${ov}%` : reached ? "✓" : "•"}
@@ -189,39 +199,41 @@ export function EvaluationPage() {
 
                       {/* Multi-Metric Fluency Bars + Speech Pace Tick Gauge */}
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        <div className="space-y-2 rounded-xl border border-white/10 bg-[#120F2B]/70 p-3">
+                        <div className="space-y-2 rounded-xl border border-[#25334C] bg-[#1B263B]/65 p-3">
                           <div className="flex justify-between text-[11px]">
-                            <span className="text-[#94A3B8]">Technical Accuracy</span>
-                            <span className="font-semibold text-violet-300">{tech}%</span>
+                            <span className="text-[#94A3B8]">Technical Accuracy [Est]</span>
+                            <span className="tabular-nums font-semibold text-[#A78BFA]">{tech}%</span>
                           </div>
-                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                            <div className="h-full rounded-full bg-gradient-to-r from-violet-500 to-fuchsia-400" style={{ width: `${tech}%` }} />
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#090D18]">
+                            <div className="h-full rounded-full bg-[#A78BFA]" style={{ width: `${tech}%` }} />
                           </div>
                           <div className="flex justify-between text-[11px]">
-                            <span className="text-[#94A3B8]">Communication Clarity</span>
-                            <span className="font-semibold text-emerald-300">{comm}%</span>
+                            <span className="text-[#94A3B8]">Communication Clarity [Est]</span>
+                            <span className="tabular-nums font-semibold text-[#4ADE80]">{comm}%</span>
                           </div>
-                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                            <div className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-emerald-400" style={{ width: `${comm}%` }} />
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#090D18]">
+                            <div className="h-full rounded-full bg-[#4ADE80]" style={{ width: `${comm}%` }} />
                           </div>
                         </div>
 
-                        <div className="flex flex-col justify-between rounded-xl border border-white/10 bg-[#120F2B]/70 p-3">
+                        <div className="flex flex-col justify-between rounded-xl border border-[#25334C] bg-[#1B263B]/65 p-3">
                           <div className="flex items-center justify-between text-[11px]">
-                            <span className="font-semibold uppercase tracking-wide text-[#94A3B8]">Speech Pace</span>
-                            <span className="font-semibold text-cyan-300">
+                            <span className="font-semibold uppercase tracking-wide text-[#94A3B8]">
+                              Speech Pace [Measured]
+                            </span>
+                            <span className="tabular-nums font-semibold text-[#60A5FA]">
                               {wpm > 0 ? `${wpm} WPM` : "—"}
                             </span>
                           </div>
                           <div className="my-2">
-                            <div className="relative h-3 w-full overflow-hidden rounded-full bg-white/10">
+                            <div className="relative h-3 w-full overflow-hidden rounded-full bg-[#090D18]">
                               <div
-                                className="absolute inset-y-0 bg-emerald-400/30"
+                                className="absolute inset-y-0 bg-[#4ADE80]/30"
                                 style={{ left: "57%", width: "17%" }}
                                 title="Ideal 120–155 WPM"
                               />
                               <div
-                                className="absolute top-0 h-3 w-2 -translate-x-1/2 rounded-full bg-cyan-300 shadow"
+                                className="absolute top-0 h-3 w-2 -translate-x-1/2 rounded-full bg-[#60A5FA] shadow"
                                 style={{ left: `${wpmPct}%` }}
                               />
                             </div>

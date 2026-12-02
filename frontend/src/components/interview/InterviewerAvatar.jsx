@@ -44,26 +44,26 @@ export function InterviewerAvatar({
   const aiGlow = isSpeaking ? 0.45 + volumeLevel * 0.45 : 0.22;
 
   return (
-    <div className="relative flex h-full w-full flex-col items-center justify-center overflow-hidden rounded-3xl border border-cyan-400/15 bg-[#070917] p-4 select-none sm:p-6">
-      {/* Deep Futuristic Cyan-Violet Atmospheric Glow + Subtle Grid */}
+    <div className="relative flex h-full w-full flex-col items-center justify-center overflow-hidden rounded-3xl border border-[#25334C] bg-[#090D18] p-4 select-none sm:p-6">
+      {/* Studio Cyan-Purple Atmospheric Glow anchored to #090D18 */}
       <div
         className="pointer-events-none absolute inset-0"
         style={{
-          background: `radial-gradient(circle at 50% 46%, rgba(34, 211, 238, ${aiGlow * 0.42}), rgba(124, 58, 237, 0.18) 38%, rgba(7, 9, 23, 0.96) 76%)`,
+          background: `radial-gradient(circle at 50% 46%, rgba(34, 211, 238, ${aiGlow * 0.36}), rgba(167, 139, 250, 0.14) 38%, rgba(9, 13, 24, 0.96) 76%)`,
         }}
       />
       <div
         className="pointer-events-none absolute inset-0 opacity-20"
         style={{
           backgroundImage:
-            "linear-gradient(to right, rgba(56,189,248,0.14) 1px, transparent 1px), linear-gradient(to bottom, rgba(139,92,246,0.12) 1px, transparent 1px)",
+            "linear-gradient(to right, rgba(96,165,250,0.14) 1px, transparent 1px), linear-gradient(to bottom, rgba(167,139,250,0.12) 1px, transparent 1px)",
           backgroundSize: "38px 38px",
           maskImage: "radial-gradient(circle at 50% 48%, black 30%, transparent 78%)",
         }}
       />
 
-      {/* Top-Left Floating Ring Card (Pic 2 Style: Score Ring) */}
-      <div className="absolute top-3 left-3 z-10 flex items-center gap-2.5 rounded-2xl border border-white/15 bg-[#0E132B]/70 px-3 py-2.5 shadow-2xl backdrop-blur-xl sm:top-5 sm:left-5">
+      {/* Top-Left Floating Ring Card (Honest Eye-Contact Estimate Label) */}
+      <div className="absolute top-3 left-3 z-10 flex items-center gap-2.5 rounded-2xl border border-[#25334C] bg-[#0C1220]/85 px-3 py-2.5 shadow-xl backdrop-blur-md sm:top-5 sm:left-5">
         <div className="relative flex h-14 w-14 items-center justify-center sm:h-16 sm:w-16">
           <svg className="h-full w-full -rotate-90" viewBox="0 0 68 68" aria-hidden="true">
             <defs>
@@ -99,16 +99,16 @@ export function InterviewerAvatar({
         </div>
         <div className="hidden pr-1 sm:block">
           <div className="text-[10px] font-medium text-[#94A3B8]">
-            {camEnabled ? "Eye Contact" : "Voice Mode"}
+            {camEnabled ? "Eye Contact [Est]" : "Voice Mode"}
           </div>
-          <div className="text-xs font-semibold text-cyan-300">
+          <div className="text-xs font-semibold text-[#60A5FA]">
             {camEnabled ? (scorePct >= 70 ? "Focused" : "Look at Cam") : "Audio Active"}
           </div>
         </div>
       </div>
 
-      {/* Top-Right Floating AI Voice Waveform Card (Pic 2 Style) */}
-      <div className="absolute top-3 right-3 z-10 flex items-center gap-2.5 rounded-2xl border border-white/15 bg-[#0E132B]/70 px-3 py-2 shadow-2xl backdrop-blur-xl sm:top-5 sm:right-5">
+      {/* Top-Right Floating AI Voice Waveform Card */}
+      <div className="absolute top-3 right-3 z-10 flex items-center gap-2.5 rounded-2xl border border-[#25334C] bg-[#0C1220]/85 px-3 py-2 shadow-xl backdrop-blur-md sm:top-5 sm:right-5">
         <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-cyan-400/25 to-violet-500/25 text-cyan-300">
           <Volume2 className="h-4 w-4" aria-hidden="true" />
         </div>

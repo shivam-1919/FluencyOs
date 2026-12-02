@@ -311,7 +311,7 @@ export function DashboardPage() {
         </div>
       )}
 
-      {/* Quick Practice Hub + Daily Goal (Pic 1 Mobile App Card Style) */}
+      {/* Quick Practice Hub + Daily Goal (Stitch #090D18 / #151E30 / #1B263B Tokens) */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <div className="grid grid-cols-2 gap-3 lg:col-span-2 sm:grid-cols-4">
           {[
@@ -320,28 +320,28 @@ export function DashboardPage() {
               sub: "Live orb & camera",
               route: "/interview",
               icon: Briefcase,
-              accent: "from-violet-500/25 to-cyan-400/20 text-cyan-300 border-cyan-400/30",
+              accent: "bg-[#60A5FA]/15 text-[#60A5FA] border-[#60A5FA]/30",
             },
             {
               title: "Speaking Studio",
               sub: "Fluency & pace",
               route: "/speaking",
               icon: Sparkles,
-              accent: "from-fuchsia-500/25 to-violet-500/20 text-violet-300 border-violet-400/30",
+              accent: "bg-[#A78BFA]/15 text-[#A78BFA] border-[#A78BFA]/30",
             },
             {
               title: "AI Conversation",
               sub: "Real-world dialogue",
               route: "/conversation",
               icon: Cpu,
-              accent: "from-emerald-500/20 to-cyan-400/20 text-emerald-300 border-emerald-400/30",
+              accent: "bg-[#4ADE80]/15 text-[#4ADE80] border-[#4ADE80]/30",
             },
             {
               title: "Score & Report",
               sub: "Transcripts & WPM",
               route: "/evaluation",
               icon: Target,
-              accent: "from-amber-500/20 to-rose-500/20 text-amber-300 border-amber-400/30",
+              accent: "bg-[#FBBF24]/15 text-[#FBBF24] border-[#FBBF24]/30",
             },
           ].map((item) => {
             const IconComp = item.icon;
@@ -353,7 +353,7 @@ export function DashboardPage() {
                 className="card-surface card-surface-hover group flex min-h-[104px] flex-col justify-between rounded-2xl p-3.5 text-left"
               >
                 <div
-                  className={`flex h-9 w-9 items-center justify-center rounded-xl border bg-gradient-to-br ${item.accent}`}
+                  className={`flex h-9 w-9 items-center justify-center rounded-xl border ${item.accent}`}
                 >
                   <IconComp className="h-4 w-4" aria-hidden="true" />
                 </div>
@@ -368,7 +368,7 @@ export function DashboardPage() {
           })}
         </div>
 
-        {/* Daily Goal Card (Pic 1 Style) */}
+        {/* Daily Goal Card */}
         {(() => {
           const todayMins = data?.today_minutes ?? 0;
           const goalMins = Math.max(1, data?.daily_goal_minutes ?? 30);
@@ -378,23 +378,25 @@ export function DashboardPage() {
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <div className="text-xs font-semibold text-[#94A3B8]">Daily Goal</div>
-                  <div className="mt-0.5 text-[11px] text-[#94A3B8]/80">
+                  <div className="mt-0.5 tabular-nums text-[11px] text-[#94A3B8]">
                     {todayMins} of {goalMins} mins today
                   </div>
                 </div>
-                <span className="font-display text-2xl font-bold text-cyan-300">{pct}%</span>
+                <span className="font-display tabular-nums text-2xl font-bold text-[#60A5FA]">
+                  {pct}%
+                </span>
               </div>
               <div className="mt-3">
-                <div className="h-2.5 w-full overflow-hidden rounded-full bg-white/10">
+                <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#1B263B]">
                   <div
-                    className="h-full rounded-full bg-gradient-to-r from-[#7C3AED] via-[#A78BFA] to-[#22D3EE] transition-all duration-500"
+                    className="h-full rounded-full bg-gradient-to-r from-[#60A5FA] to-[#A78BFA] transition-all duration-300"
                     style={{ width: `${pct}%` }}
                   />
                 </div>
                 <p className="mt-2 text-[11px] text-[#94A3B8]">
                   {pct >= 100
-                    ? "Daily goal hit! Launch a live AI interview to test your fluency."
-                    : "Just a bit more practice today to hit 100%."}
+                    ? "Daily goal reached. Try a live mock interview to benchmark delivery."
+                    : "Complete a short session today to maintain your streak."}
                 </p>
               </div>
             </div>

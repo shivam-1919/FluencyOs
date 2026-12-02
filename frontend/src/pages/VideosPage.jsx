@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { ExternalLink, Link2, PlaySquare, Volume2 } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { AlertCircle, ExternalLink, Link2, PlaySquare, Volume2 } from "lucide-react";
 import { fetchVideos, submitVideoPractice } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import { speakText } from "../utils/speech";
@@ -40,22 +40,39 @@ export function VideosPage() {
   const [summaryTranscript, setSummaryTranscript] = useState("");
   const [metrics, setMetrics] = useState({ durationSeconds: 30 });
   const [result, setResult] = useState(null);
+  const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
 
-  useEffect(() => {
-    if (!isAuthenticated) return;
-    fetchVideos().then((list) => {
+  const loadVideos = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const list = await fetchVideos();
       setVideos(list);
       const dailyPick = list.find((v) => v.is_daily_pick);
       if (dailyPick) setSelected(dailyPick);
       else if (list.length > 0) setSelected(list[0]);
-    });
-  }, [isAuthenticated]);
+    } catch (err) {
+      setError(err.message || "Unable to load video learning library.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setLoading(false);
+      return;
+    }
+    loadVideos();
+  }, [isAuthenticated, loadVideos]);
 
   async function handleSubmit(e) {
     e.preventDefault();
     if (!selected) return;
     setSubmitting(true);
+    setError("");
     try {
       const res = await submitVideoPractice({
         video_id: selected.id,
@@ -64,6 +81,8 @@ export function VideosPage() {
         summary_duration_seconds: metrics.durationSeconds,
       });
       setResult(res);
+    } catch (err) {
+      setError(err.message || "Failed to evaluate video summary.");
     } finally {
       setSubmitting(false);
     }
@@ -99,14 +118,27 @@ export function VideosPage() {
   }
 
   if (!isAuthenticated) return <RequireAuthNotice title="Video Learning" />;
+  if (loading && videos.length === 0) return <div className="h-72 animate-pulse rounded-2xl bg-[#151E30]" />;
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
+      {error && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#FBBF24]/40 bg-[#FBBF24]/10 px-4 py-3 text-xs text-[#FBBF24]">
+          <span className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+            {error}
+          </span>
+          <button type="button" onClick={loadVideos} className="rounded-lg bg-[#FBBF24]/20 px-3 py-1 font-semibold">
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Custom Any-YouTube Practice Bar */}
       <Card>
         <form onSubmit={handleLoadCustomVideo} className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
-          <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-violet-400/25 bg-[#09071A] px-3 py-2">
-            <Link2 className="h-4 w-4 shrink-0 text-cyan-300" aria-hidden="true" />
+          <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-[#25334C] bg-[#090D18] px-3 py-2">
+            <Link2 className="h-4 w-4 shrink-0 text-[#60A5FA]" aria-hidden="true" />
             <input
               type="text"
               value={customUrl}
@@ -117,12 +149,12 @@ export function VideosPage() {
           </div>
           <button
             type="submit"
-            className="min-h-[42px] shrink-0 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#22D3EE] px-4 py-2 text-xs font-semibold text-white"
+            className="min-h-[44px] shrink-0 rounded-xl bg-gradient-to-r from-[#60A5FA] to-[#A78BFA] px-4 py-2 text-xs font-semibold text-[#090D18]"
           >
             Load Video
           </button>
         </form>
-        {urlError && <p className="mt-2 text-xs text-amber-300">{urlError}</p>}
+        {urlError && <p className="mt-2 text-xs text-[#FBBF24]">{urlError}</p>}
       </Card>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">

@@ -506,10 +506,10 @@ export function InterviewStudioPage() {
       <div
         ref={callContainerRef}
         onClick={unlockAudioContexts}
-        className="fixed inset-0 z-50 flex flex-col bg-[#070917] pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)] text-[#F8FAFC]"
+        className="fixed inset-0 z-50 flex flex-col bg-[#090D18] pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)] text-[#F8FAFC]"
       >
-        {/* Top Call Bar (Pic 2 Style: Back / Title / Controls) */}
-        <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-[#0B0E22]/90 px-3 py-2.5 backdrop-blur-md sm:px-6 sm:py-3">
+        {/* Top Call Bar */}
+        <div className="flex items-center justify-between gap-2 border-b border-[#25334C] bg-[#0C1220]/95 px-3 py-2.5 backdrop-blur-md sm:px-6 sm:py-3">
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <button
               type="button"

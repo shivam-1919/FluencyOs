@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, Search } from "lucide-react";
+import { AlertCircle, CheckCircle2, Search } from "lucide-react";
 import {
   Bar,
   BarChart,
@@ -30,9 +30,11 @@ export function AnalyticsPage() {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("all");
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
   const loadAnalytics = useCallback(async () => {
     setLoading(true);
+    setError("");
     try {
       const [ov, mk] = await Promise.all([
         fetchAnalyticsOverview(period),
@@ -40,6 +42,8 @@ export function AnalyticsPage() {
       ]);
       setOverview(ov);
       setMistakes(mk);
+    } catch (err) {
+      setError(err.message || "Unable to load progress analytics.");
     } finally {
       setLoading(false);
     }
@@ -51,8 +55,13 @@ export function AnalyticsPage() {
   }, [isAuthenticated, loadAnalytics]);
 
   async function handleToggleMastered(id) {
-    const updated = await toggleMistakeMastered(id);
-    setMistakes((prev) => prev.map((m) => (m.id === id ? updated : m)));
+    setError("");
+    try {
+      const updated = await toggleMistakeMastered(id);
+      setMistakes((prev) => prev.map((m) => (m.id === id ? updated : m)));
+    } catch (err) {
+      setError(err.message || "Unable to update mistake status.");
+    }
   }
 
   if (!isAuthenticated) return <RequireAuthNotice title="Progress Analytics" />;
@@ -60,6 +69,17 @@ export function AnalyticsPage() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
+      {error && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#FBBF24]/40 bg-[#FBBF24]/10 px-4 py-3 text-xs text-[#FBBF24]">
+          <span className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+            {error}
+          </span>
+          <button type="button" onClick={loadAnalytics} className="rounded-lg bg-[#FBBF24]/20 px-3 py-1 font-semibold">
+            Retry
+          </button>
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="font-display text-xl font-bold text-[#F8FAFC]">

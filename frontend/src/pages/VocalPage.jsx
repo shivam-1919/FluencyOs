@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { AudioWaveform, CheckCircle2, Pause, Play, RotateCcw, ShieldCheck } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AlertCircle, AudioWaveform, CheckCircle2, Pause, Play, RotateCcw, ShieldCheck } from "lucide-react";
 import { fetchVocalExercises, fetchVocalHistory, logVocalExercise } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import { Badge } from "../components/ui/Badge";
@@ -14,19 +14,35 @@ export function VocalPage() {
   const [running, setRunning] = useState(false);
   const [history, setHistory] = useState([]);
   const [savedMsg, setSavedMsg] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
   const timerRef = useRef(null);
 
-  useEffect(() => {
-    if (!isAuthenticated) return;
-    Promise.all([fetchVocalExercises(), fetchVocalHistory()]).then(([exs, hist]) => {
+  const loadVocal = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const [exs, hist] = await Promise.all([fetchVocalExercises(), fetchVocalHistory()]);
       setExercises(exs);
       setHistory(hist);
       if (exs.length > 0) {
         setSelected(exs[0]);
         setSecondsLeft(exs[0].duration_seconds);
       }
-    });
-  }, [isAuthenticated]);
+    } catch (err) {
+      setError(err.message || "Unable to load vocal exercises.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setLoading(false);
+      return;
+    }
+    loadVocal();
+  }, [isAuthenticated, loadVocal]);
 
   useEffect(() => {
     if (!running) {
@@ -54,21 +70,38 @@ export function VocalPage() {
 
   async function handleLog() {
     if (!selected) return;
-    const elapsed = Math.max(5, selected.duration_seconds - secondsLeft || selected.duration_seconds);
-    const entry = await logVocalExercise({
-      exercise_id: selected.id,
-      exercise_name: selected.name,
-      duration_seconds: elapsed,
-      notes: "Completed safely without strain",
-    });
-    setHistory((prev) => [entry, ...prev]);
-    setSavedMsg("Logged to independent Vocal History (does not alter English/Interview scores).");
+    setError("");
+    try {
+      const elapsed = Math.max(5, selected.duration_seconds - secondsLeft || selected.duration_seconds);
+      const entry = await logVocalExercise({
+        exercise_id: selected.id,
+        exercise_name: selected.name,
+        duration_seconds: elapsed,
+        notes: "Completed safely without strain",
+      });
+      setHistory((prev) => [entry, ...prev]);
+      setSavedMsg("Logged to independent Vocal History (does not alter English/Interview scores).");
+    } catch (err) {
+      setError(err.message || "Failed to log vocal exercise.");
+    }
   }
 
   if (!isAuthenticated) return <RequireAuthNotice title="Vocal Exercises" />;
+  if (loading && exercises.length === 0) return <div className="h-72 animate-pulse rounded-2xl bg-[#151E30]" />;
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
+      {error && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#FBBF24]/40 bg-[#FBBF24]/10 px-4 py-3 text-xs text-[#FBBF24]">
+          <span className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+            {error}
+          </span>
+          <button type="button" onClick={loadVocal} className="rounded-lg bg-[#FBBF24]/20 px-3 py-1 font-semibold">
+            Retry
+          </button>
+        </div>
+      )}
       <div className="rounded-2xl border border-[#A78BFA]/30 bg-[#A78BFA]/10 px-4 py-3 text-xs text-[#F8FAFC]">
         <strong>Independent Warm-Up Zone:</strong> Vocal exercises improve breath support, articulation, and pacing—and stay strictly separate from your daily tasks and English/interview scores.
       </div>

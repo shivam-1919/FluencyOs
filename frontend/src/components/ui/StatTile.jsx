@@ -29,7 +29,7 @@ export function StatTile({
         </div>
       </div>
       <div className="mt-3">
-        <div className="font-display text-2xl font-bold tracking-tight text-[#F8FAFC] sm:text-3xl">
+        <div className="font-display tabular-nums text-2xl font-bold tracking-tight text-[#F8FAFC] sm:text-3xl">
           {value}
         </div>
         {sublabel && <p className="mt-1 text-xs text-[#94A3B8]">{sublabel}</p>}

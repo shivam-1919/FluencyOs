@@ -4,11 +4,14 @@
 
 @layer base {
   :root {
-    --bg-app: #070614;
-    --bg-card: #110f24;
-    --bg-card-elevated: #181533;
-    --accent-blue: #22d3ee;
-    --accent-purple: #8b5cf6;
+    --bg-app: #090d18;
+    --bg-sidebar: #0c1220;
+    --bg-card: #151e30;
+    --bg-card-secondary: #1b263b;
+    --border-subtle: #25334c;
+    --border-focus: #3b527a;
+    --accent-blue: #60a5fa;
+    --accent-purple: #a78bfa;
     --accent-success: #4ade80;
     --accent-warning: #fbbf24;
     --text-primary: #f8fafc;
@@ -29,7 +32,7 @@
   }
 
   h1, h2, h3, h4, .font-display {
-    font-family: "Plus Jakarta Sans", "Inter", system-ui, sans-serif;
+    font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   }
 
   h1, h2, h3 {
@@ -41,32 +44,32 @@
   }
 }
 
-/* Midnight violet-cyan ambient app backdrop matching modern dark mobile UI */
+/* Restrained dark SaaS ambient glow matching #090D18 FluencyOS design system */
 .app-ambient-bg {
-  background-color: #070614;
+  background-color: #090d18;
   background-image:
-    radial-gradient(ellipse 68% 44% at 18% 0%, rgba(124, 58, 237, 0.16), transparent 60%),
-    radial-gradient(ellipse 58% 42% at 88% 8%, rgba(34, 211, 238, 0.1), transparent 58%);
+    radial-gradient(ellipse 65% 45% at 15% 0%, rgba(96, 165, 250, 0.08), transparent 60%),
+    radial-gradient(ellipse 55% 40% at 90% 10%, rgba(167, 139, 250, 0.07), transparent 60%);
 }
 
 .card-surface {
-  background: linear-gradient(180deg, rgba(24, 21, 51, 0.72) 0%, rgba(14, 12, 31, 0.96) 100%);
-  background-color: #110f24;
-  border: 1px solid rgba(139, 92, 246, 0.18);
-  box-shadow: 0 14px 36px -14px rgba(2, 4, 20, 0.75);
+  background: linear-gradient(180deg, rgba(27, 38, 59, 0.52) 0%, #151e30 100%);
+  background-color: #151e30;
+  border: 1px solid #25334c;
+  box-shadow: 0 12px 32px -14px rgba(2, 6, 23, 0.68);
 }
 
 .card-surface-hover {
-  transition: border-color 180ms ease, transform 180ms ease, box-shadow 180ms ease;
+  transition: border-color 120ms ease-out, transform 120ms ease-out, box-shadow 120ms ease-out;
 }
 
 .card-surface-hover:hover {
-  border-color: rgba(139, 92, 246, 0.45);
+  border-color: rgba(96, 165, 250, 0.45);
 }
 
 /* Accessible focus ring */
 :focus-visible {
-  outline: 2px solid #8b5cf6;
+  outline: 2px solid #60a5fa;
   outline-offset: 2px;
 }
 
