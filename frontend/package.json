@@ -9,6 +9,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@capacitor/android": "^9.0.0",
+    "@capacitor/core": "^9.0.0",
     "@mediapipe/tasks-vision": "^1.2.3",
     "lucide-react": "^0.475.0",
     "react": "^19.0.0",
@@ -17,6 +19,7 @@
     "recharts": "^2.15.1"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.0.0",
     "@vitejs/plugin-react": "^4.3.4",
     "autoprefixer": "^10.4.20",
     "postcss": "^8.5.3",

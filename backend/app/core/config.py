@@ -45,7 +45,14 @@ class Settings(BaseSettings):
 
     @property
     def cors_origin_list(self) -> List[str]:
-        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+        origins = [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+        if "*" in origins:
+            return origins
+        # Always allow Capacitor WebView / localhost mobile origins alongside web domain.
+        for mobile_origin in ("https://localhost", "http://localhost", "capacitor://localhost"):
+            if mobile_origin not in origins:
+                origins.append(mobile_origin)
+        return origins
 
     def validate_production_settings(self) -> None:
         if self.app_env.lower() == "production":

@@ -1,0 +1,70 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_base_url:
+        description: "Render Backend API URL (e.g. https://fluencyos-api.onrender.com/api/v1)"
+        required: false
+        type: string
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate backend API URL
+        id: config
+        run: |
+          API_URL="${{ inputs.api_base_url || vars.VITE_API_BASE_URL }}"
+          if [ -z "$API_URL" ]; then
+            echo "::error::Missing api_base_url. Pass your Render URL (e.g. https://your-api.onrender.com/api/v1) when running this workflow or save VITE_API_BASE_URL in GitHub Repository Variables."
+            exit 1
+          fi
+          echo "api_url=$API_URL" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK Licenses
+        run: yes | sdkmanager --licenses >/dev/null 2>&1 || true
+
+      - name: Build web bundle & sync Capacitor Android
+        working-directory: frontend
+        env:
+          VITE_API_BASE_URL: ${{ steps.config.outputs.api_url }}
+        run: |
+          npm ci
+          npm run build
+          npx cap sync android
+
+      - name: Build Debug APK
+        working-directory: frontend/android
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Package APK
+        run: cp frontend/android/app/build/outputs/apk/debug/app-debug.apk FluencyOS.apk
+
+      - name: Upload FluencyOS.apk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FluencyOS-Android-APK
+          path: FluencyOS.apk
+          if-no-files-found: error
