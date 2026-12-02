@@ -247,9 +247,32 @@ async def live_interview_ws(
             state["user_last_chunk"] = None
             state["stuck_moments"] = []
 
-        async with client.aio.live.connect(model="gemini-3.8-live", config=live_config) as live_session:
+        live_cm = None
+        active_live_model = "gemini-3.8-live"
+        last_conn_err: Optional[Exception] = None
+        for candidate_model in ("gemini-3.8-live", "gemini-3.1-flash-live-preview"):
+            try:
+                live_cm = client.aio.live.connect(model=candidate_model, config=live_config)
+                live_session = await live_cm.__aenter__()
+                active_live_model = candidate_model
+                break
+            except Exception as conn_exc:
+                last_conn_err = conn_exc
+                live_cm = None
+
+        if live_cm is None:
             await websocket.send_json(
-                {"type": "ready", "voice": selected_voice, "model": "gemini-3.8-live"}
+                {
+                    "type": "error",
+                    "message": f"Unable to connect to Gemini Live voice agent: {last_conn_err}",
+                }
+            )
+            await websocket.close(code=1011)
+            return
+
+        try:
+            await websocket.send_json(
+                {"type": "ready", "voice": selected_voice, "model": active_live_model}
             )
             await live_session.send_realtime_input(
                 text=(
@@ -275,7 +298,22 @@ async def live_interview_ws(
                                 video=types.Blob(data=jpg_bytes, mime_type="image/jpeg")
                             )
                         elif mtype == "text" and msg.get("text"):
-                            await live_session.send_realtime_input(text=str(msg["text"]))
+                            typed = str(msg["text"]).strip()
+                            if typed:
+                                elapsed = time.monotonic() - call_start
+                                _flush_ai_to_log()
+                                state["user_start"] = elapsed
+                                state["user_last_chunk"] = elapsed + 2.0
+                                state["user_text"] = typed
+                                _flush_user_turn()
+                                await websocket.send_json(
+                                    {
+                                        "type": "user_transcript",
+                                        "text": typed,
+                                        "timestamp": _fmt_ts(elapsed),
+                                    }
+                                )
+                                await live_session.send_realtime_input(text=typed)
                         elif mtype == "vision_metrics":
                             elapsed = time.monotonic() - call_start
                             latest_vision_summary.update(
@@ -390,6 +428,8 @@ async def live_interview_ws(
             for task in (t1, t2):
                 if not task.done():
                     task.cancel()
+        finally:
+            await live_cm.__aexit__(None, None, None)
 
         _flush_ai_to_log()
         _flush_user_turn()

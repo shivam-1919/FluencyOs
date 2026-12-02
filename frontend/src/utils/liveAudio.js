@@ -58,7 +58,11 @@ export class LiveAudioPlayer {
   ensureContext() {
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      this.ctx = new AudioCtx({ sampleRate: 24000 });
+      try {
+        this.ctx = new AudioCtx({ sampleRate: 24000 });
+      } catch {
+        this.ctx = new AudioCtx();
+      }
       this.analyser = this.ctx.createAnalyser();
       this.analyser.fftSize = 64;
       this.analyser.connect(this.ctx.destination);

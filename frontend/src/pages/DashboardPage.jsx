@@ -311,6 +311,97 @@ export function DashboardPage() {
         </div>
       )}
 
+      {/* Quick Practice Hub + Daily Goal (Pic 1 Mobile App Card Style) */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <div className="grid grid-cols-2 gap-3 lg:col-span-2 sm:grid-cols-4">
+          {[
+            {
+              title: "AI Interview",
+              sub: "Live orb & camera",
+              route: "/interview",
+              icon: Briefcase,
+              accent: "from-violet-500/25 to-cyan-400/20 text-cyan-300 border-cyan-400/30",
+            },
+            {
+              title: "Speaking Studio",
+              sub: "Fluency & pace",
+              route: "/speaking",
+              icon: Sparkles,
+              accent: "from-fuchsia-500/25 to-violet-500/20 text-violet-300 border-violet-400/30",
+            },
+            {
+              title: "AI Conversation",
+              sub: "Real-world dialogue",
+              route: "/conversation",
+              icon: Cpu,
+              accent: "from-emerald-500/20 to-cyan-400/20 text-emerald-300 border-emerald-400/30",
+            },
+            {
+              title: "Score & Report",
+              sub: "Transcripts & WPM",
+              route: "/evaluation",
+              icon: Target,
+              accent: "from-amber-500/20 to-rose-500/20 text-amber-300 border-amber-400/30",
+            },
+          ].map((item) => {
+            const IconComp = item.icon;
+            return (
+              <button
+                key={item.route}
+                type="button"
+                onClick={() => navigate(item.route)}
+                className="card-surface card-surface-hover group flex min-h-[104px] flex-col justify-between rounded-2xl p-3.5 text-left"
+              >
+                <div
+                  className={`flex h-9 w-9 items-center justify-center rounded-xl border bg-gradient-to-br ${item.accent}`}
+                >
+                  <IconComp className="h-4 w-4" aria-hidden="true" />
+                </div>
+                <div className="mt-2.5">
+                  <div className="font-display text-xs font-semibold text-[#F8FAFC] sm:text-sm">
+                    {item.title}
+                  </div>
+                  <div className="text-[11px] text-[#94A3B8]">{item.sub}</div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Daily Goal Card (Pic 1 Style) */}
+        {(() => {
+          const todayMins = data?.today_minutes ?? 0;
+          const goalMins = Math.max(1, data?.daily_goal_minutes ?? 30);
+          const pct = Math.min(100, Math.round((todayMins / goalMins) * 100));
+          return (
+            <div className="card-surface flex flex-col justify-between rounded-2xl p-4 sm:p-5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-semibold text-[#94A3B8]">Daily Goal</div>
+                  <div className="mt-0.5 text-[11px] text-[#94A3B8]/80">
+                    {todayMins} of {goalMins} mins today
+                  </div>
+                </div>
+                <span className="font-display text-2xl font-bold text-cyan-300">{pct}%</span>
+              </div>
+              <div className="mt-3">
+                <div className="h-2.5 w-full overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-[#7C3AED] via-[#A78BFA] to-[#22D3EE] transition-all duration-500"
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+                <p className="mt-2 text-[11px] text-[#94A3B8]">
+                  {pct >= 100
+                    ? "Daily goal hit! Launch a live AI interview to test your fluency."
+                    : "Just a bit more practice today to hit 100%."}
+                </p>
+              </div>
+            </div>
+          );
+        })()}
+      </div>
+
       {/* KPI Row */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatTile
